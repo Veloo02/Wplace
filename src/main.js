@@ -62,39 +62,7 @@ inject(() => {
   const consoleStyle = script?.getAttribute('bm-cStyle') || ''; // Gets the console style value that was passed in. Defaults to no styling if nothing was found
   const fetchedBlobQueue = new Map(); // Blobs being processed
 
-  // Finds wplace's maplibre map and stores it as window.bmmap (used for flyTo and tile reloads).
-  // FIX (Steve Marble): the old code re-wrapped Map.prototype.values on every DOM mutation and
-  // returned an already consumed iterator, so every Map.values() on the page (wplace, maplibre and
-  // this script) returned NOTHING until the map was found. Now it is wrapped once, always returns a
-  // fresh iterator and only inspects small Maps.
-  (() => {
-    const originalValues = Map.prototype.values;
-    let found = false;
-    const restore = () => { if (Map.prototype.values === patchedValues) Map.prototype.values = originalValues; };
-    const patchedValues = function () {
-      if (!found && this.size > 0 && this.size <= 64) {
-        try {
-          for (const x of originalValues.call(this)) {
-            const maps = x && x['maps'];
-            if (!(maps instanceof Set)) continue;
-            for (const y of maps) {
-              if (y && typeof y['flyTo'] === 'function' && typeof y['getStyle'] === 'function') {
-                window['bmmap'] = y;
-                found = true;
-                break;
-              }
-            }
-            if (found) break;
-          }
-        } catch (_) {}
-        if (found) restore();
-      }
-      return originalValues.call(this);
-    };
-    Map.prototype.values = patchedValues;
-    // Give up after 2 minutes so a changed wplace build can't slow the page down forever
-    setTimeout(restore, 120000);
-  })();
+  // window.bmmap (wplace's maplibre map) is found by the document-start trap in earlyMapTrap.js
 
   window.addEventListener('message', (event) => {
     const { source, endpoint, blobID, blobData, blink } = event.data;

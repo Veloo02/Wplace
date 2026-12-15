@@ -146,10 +146,14 @@ if (mapCSS) {
   fs.writeFileSync('dist/SteveMarble.user.js', js.replace(placeholder, () => JSON.stringify(css)), 'utf8');
 }
 
-// Adds the banner
+// Adds the banner, the document-start map trap, and defers the main script until the DOM exists
+// (the userscript runs at document-start so the trap is in place before wplace creates its map)
 fs.writeFileSync(
   'dist/SteveMarble.user.js', 
-  metaContent + fs.readFileSync('dist/SteveMarble.user.js', 'utf8'), 
+  metaContent +
+    fs.readFileSync('src/earlyMapTrap.js', 'utf8') +
+    '\nfunction __steveMarbleMain() {\n' + fs.readFileSync('dist/SteveMarble.user.js', 'utf8') + '\n}\n' +
+    "if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', __steveMarbleMain, { once: true }); } else { __steveMarbleMain(); }\n",
   'utf8'
 );
 
