@@ -20,7 +20,7 @@ Fork von [Skirk Marble](https://github.com/Seris0/Wplace-SkirkMarble) (Seris0), 
 | 4 | **Color Filter: „0 Left“ ausblenden** – Button „🙈 0 Left“ neben „Sort by“ (auch in der Kompakt-Liste und unter 🧰 → Anzeige). | `steveTools.js` |
 | 5 | **Pixel Finder** – 🧰 → Pixel Finder: alle Farben mit weniger als N (Standard 10) Pixeln left, jedes Pixel anklickbar, „▶ Nächster“ springt reihum hin. | `steveTools.js` |
 | 6 | **Falsche Pixel ausblenden** – 🧰 → Anzeige: Pixel mit falscher Farbe innerhalb des Templates abdunkeln (Slider) oder ganz ausblenden. | `templateManager.js` |
-| 7 | **Neue falsche Pixel erkennen** – 🧰 → Änderungen: jedes neu geladene Tile wird mit der vorherigen Version verglichen. Zeigt wo, wie viele, von wem (Ich / anderer Spieler, Name per 👤 nachschlagen) und wann. Der 🧰-Button bekommt einen roten Ring bei neuen Problemen. | `pixelTracker.js` |
+| 7 | **Neue falsche Pixel erkennen** – 🧰 → Änderungen: jedes neu geladene Tile wird mit der vorherigen Version verglichen. Zeigt wo, wie viele, von wem (Ich / anderer Spieler, Name per 👤 nachschlagen) und wann. Der 🧰-Button bekommt einen roten Ring bei neuen Problemen. Problem-Pixel bleiben gespeichert (auch nach Neuladen), bis sie wieder richtig sind. Beim Öffnen der Seite werden alle Template-Tiles mit dem zuletzt gesehenen Stand verglichen (🌙 = passiert, während die Seite zu war). | `pixelTracker.js` |
 | 8 | **Full Charge Datum** – zusätzlich z. B. `📅 Fr. 18.12.2026 09:17 Uhr` | `apiManager.js` |
 | 9 | **Fertig-Schätzung** – Box unter „Template Progress“: Spieleranzahl 1–20 + Ziel-% → Datum (1 Pixel / 30 s pro Spieler, ohne Limit). | `main.js` |
 | – | Umbenannt zu **Steve Marble**, eigenes Pixel-Icon (`dist/assets/SteveMarble.png`), CSS wird ins Script eingebettet (kein externer `@resource` mehr). | |
@@ -28,7 +28,7 @@ Fork von [Skirk Marble](https://github.com/Seris0/Wplace-SkirkMarble) (Seris0), 
 ### Hinweise
 
 - Pixel Finder und Änderungs-Log kennen nur Tiles, die seit dem Laden der Seite angezeigt wurden. Einmal über das ganze Template scrollen.
-- Das Änderungs-Log läuft nur, solange die Seite offen ist. Der erste Download eines Tiles ist die Basis.
+- Änderungen, während die Seite zu ist, werden beim nächsten Öffnen erkannt (Vergleich mit dem im Browser gespeicherten Tile-Stand). Die genaue Uhrzeit ist dann nicht bekannt, nur der Zeitraum. Beim allerersten Start gibt es noch keinen gespeicherten Stand.
 - Ein genauer Zeitpunkt ist nur für eigene Pixel bekannt (Zeitpunkt der Mal-Anfrage). Bei fremden Pixeln wird die Zeit der Erkennung angezeigt (≈). Die Pixel-Info-API von wplace liefert den Namen, aber keinen Zeitstempel.
 
 ## Build

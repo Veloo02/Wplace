@@ -569,8 +569,10 @@ export default class TemplateManager {
     const mult = this.drawMult;
     const half = Math.floor(mult / 2);
 
-    // Change tracking baseline (previous version of this tile)
-    const prevSnapshot = pixelTracker.swapSnapshot(tileKeyNum, real32);
+    // Change tracking baseline: previous version of this tile (this session, or the state stored
+    // the last time the page was open -> finds changes made while you were offline)
+    const prevState = templatesToDraw.length > 0 ? await pixelTracker.beginTile(tileKeyNum, real32, nativeW, tileBlob) : null;
+    const prevSnapshot = prevState?.data || null;
 
     // ==================== ANALYSE EVERY TEMPLATE PIXEL ====================
     // status per template center pixel: 0 = n/a, 1 = correct, 2 = missing, 3 = wrong
@@ -642,14 +644,18 @@ export default class TemplateManager {
               tileX: tileXNum, tileY: tileYNum, px: nx, py: ny,
               expected: [tr, tg, tb],
               prevRGBA: prevSnapshot[pIdx], curRGBA: real32[pIdx],
-              templateName: instance?.displayName
+              templateName: instance?.displayName,
+              since: prevState.time, offline: prevState.offline
             });
           }
         }
       }
       analyses.push({ tpl, status, cols, rows, tInfo });
     }
-    if (prevSnapshot) { pixelTracker.emit(); }
+    if (templatesToDraw.length > 0) {
+      pixelTracker.resolveTile(tileXNum, tileYNum, real32, nativeW);
+      pixelTracker.emit();
+    }
 
     // ==================== DRAW THE (OPTIONALLY DIMMED) TILE ====================
     const canvas = document.createElement('canvas');

@@ -24,7 +24,9 @@ export function initSteveTools(context) {
   injectStyles();
   applyHideDoneColors(getHideDoneColors());
   pixelTracker.onChange(() => scheduleRender());
-  // Keep the Pixel Finder up to date while tiles are being (re)analysed
+  updateBadge();
+  // Check all template tiles once after page load: finds changes made while the page was closed
+  startupScan();
 
   // Add the launcher button next to the Error Map buttons (container is created by main.js)
   const observer = new MutationObserver(() => addLauncher());
@@ -113,6 +115,22 @@ function colorNameOf(key) {
 let scanState = { running: false, done: 0, total: 0, result: null, time: 0, error: null };
 const MAX_PIXELS_PER_COLOR = 5000;
 
+/** Waits until templates are loaded, then scans all their tiles once (startup / offline check) */
+function startupScan() {
+  const started = Date.now();
+  const timer = setInterval(() => {
+    const tm = ctx.templateManager;
+    const ready = (tm?.templatesArray || []).some(t =>
+      tm.isTemplateEnabled(`${t.sortID} ${t.authorID}`) && Object.keys(t.chunked || {}).length > 0);
+    if (ready) {
+      clearInterval(timer);
+      setTimeout(() => { if (!scanState.running && !scanState.result) scanTemplates(); }, 2500);
+    } else if (Date.now() - started > 3 * 60e3) {
+      clearInterval(timer);
+    }
+  }, 2000);
+}
+
 async function scanTemplates() {
   if (scanState.running) return;
   const tm = ctx.templateManager;
@@ -127,7 +145,7 @@ async function scanTemplates() {
         const [tx, ty, px, py] = key.split(',').map(Number);
         const tileKey = `${tx},${ty}`;
         if (!tiles.has(tileKey)) tiles.set(tileKey, []);
-        tiles.get(tileKey).push({ bitmap, offX: px, offY: py });
+        tiles.get(tileKey).push({ bitmap, offX: px, offY: py, name: t.displayName });
       }
     }
     scanState.total = tiles.size;
@@ -139,19 +157,24 @@ async function scanTemplates() {
     for (const [tileKey, chunks] of tiles) {
       const [tileX, tileY] = tileKey.split(',').map(Number);
       let real = null, realW = 1000, realH = 1000;
+      let real32 = null, prev = null;
       const res = await fetch(`https://backend.wplace.live/files/s${season}/tiles/${tileX}/${tileY}.png`, { cache: 'no-store' });
       if (res.ok) {
-        const bmp = await createImageBitmap(await res.blob());
+        const blob = await res.blob();
+        const bmp = await createImageBitmap(blob);
         realW = bmp.width; realH = bmp.height;
         const c = new OffscreenCanvas(realW, realH);
         const cx2 = c.getContext('2d', { willReadFrequently: true });
         cx2.drawImage(bmp, 0, 0);
         real = cx2.getImageData(0, 0, realW, realH).data;
+        real32 = new Uint32Array(real.buffer);
+        // Change tracking: compare with the last seen state (also from the last visit)
+        prev = await pixelTracker.beginTile(`${tileX},${tileY}`, real32, realW, blob);
       } else if (res.status !== 404) {
         throw new Error(`Tile ${tileKey}: HTTP ${res.status}`);
       } // 404 = nothing painted in this tile yet -> everything missing
 
-      for (const { bitmap, offX, offY } of chunks) {
+      for (const { bitmap, offX, offY, name } of chunks) {
         const info = tm.getTemplateBitmapData(bitmap);
         const cols = Math.floor(info.width / mult), rows = Math.floor(info.height / mult);
         for (let cy = 0; cy < rows; cy++) {
@@ -169,6 +192,13 @@ async function scanTemplates() {
             if (!e) { e = { colorKey, name: colorNameOf(colorKey), missing: 0, wrong: 0, required: 0, pixels: [], truncated: false }; result.set(colorKey, e); }
             e.required++;
             const pi = (ny * realW + nx) * 4;
+            if (prev && prev.data[pi >> 2] !== real32[pi >> 2]) {
+              pixelTracker.addChange({
+                tileX, tileY, px: nx, py: ny, expected: [r, g, b],
+                prevRGBA: prev.data[pi >> 2], curRGBA: real32[pi >> 2],
+                templateName: name, since: prev.time, offline: prev.offline
+              });
+            }
             let kind = null;
             if (!real || real[pi + 3] < 64) { e.missing++; kind = 'missing'; }
             else if (real[pi] !== r || real[pi + 1] !== g || real[pi + 2] !== b) { e.wrong++; kind = 'wrong'; }
@@ -180,6 +210,8 @@ async function scanTemplates() {
         }
         await new Promise(r => setTimeout(r, 0)); // keep the page responsive
       }
+      if (real32) pixelTracker.resolveTile(tileX, tileY, real32, realW);
+      pixelTracker.emit();
       scanState.done++;
       if (panel && activeTab === 'finder') render();
     }
@@ -269,7 +301,7 @@ function scheduleRender(tab = 'changes') {
 
 function updateBadge() {
   const c = pixelTracker.counters;
-  const problems = c.damaged + c.wrong + c.erased;
+  const problems = c['damaged'] + c['wrong'] + c['erased'];
   const badge = document.getElementById('bmst-badge');
   if (badge) badge.textContent = problems ? `(${problems})` : '';
   const launcher = document.getElementById('bm-button-steve-tools');
@@ -418,9 +450,10 @@ function renderChanges(body) {
       <span title="${typeInfo('damaged').label}">💥 ${c['damaged']}</span>
       <span title="${typeInfo('wrong').label}">❌ ${c['wrong']}</span>
       <span title="${typeInfo('erased').label}">🧽 ${c['erased']}</span>
-      <span title="${typeInfo('fixed').label}">✅ ${c['fixed']}</span>
+      <span title="${typeInfo('fixed').label} (diese Sitzung)">✅ ${c['fixed']}</span>
       <span title="Von mir">🙋 ${c['mine']}</span>
       <span title="Von anderen">👥 ${c['others']}</span>
+      ${c['offline'] ? `<span title="Passiert, während die Seite zu war">🌙 ${c['offline']}</span>` : ''}
     </div>
     <div class="bmst-row">
       <select class="bmst-input">
@@ -430,10 +463,10 @@ function renderChanges(body) {
         <option value="all">Alles</option>
       </select>
       <button class="bmst-btn" data-act="lookup" title="Für bis zu 25 Pixel nachschlagen, wer sie gesetzt hat">👤 Namen laden</button>
-      <button class="bmst-btn" data-act="clear">🗑 Leeren</button>
+      <button class="bmst-btn" data-act="clear" title="Liste leeren (Pixel verschwinden sonst automatisch, sobald sie wieder richtig sind)">🗑 Leeren</button>
       <button class="bmst-btn primary" data-act="next" title="Der Reihe nach zu den geänderten Pixeln springen">▶ Nächster</button>
     </div>
-    <div class="bmst-hint">Vergleicht jedes neu geladene Tile mit der vorherigen Version (nur solange die Seite offen ist). Eigene Pixel werden über deine Mal-Anfragen erkannt. Zeit = wann du gemalt hast bzw. wann die Änderung erkannt wurde.</div>
+    <div class="bmst-hint">Problem-Pixel bleiben gespeichert (auch nach Neuladen), bis sie wieder die richtige Farbe haben. Beim Öffnen der Seite werden alle Tiles deiner Templates mit dem zuletzt gesehenen Stand verglichen – 🌙 = passiert, während die Seite zu war (Zeitraum statt genauer Zeit).${pixelTracker.resolvedCount ? ` · ${pixelTracker.resolvedCount} inzwischen korrigiert` : ''}${scanState.running ? ` · Prüfe Tiles ${scanState.done}/${scanState.total}…` : ''}</div>
   `;
   const sel = head.querySelector('select');
   sel.value = changesFilter;
@@ -490,7 +523,9 @@ function renderChanges(body) {
     const who = ev.by === 'me'
       ? '<b style="color:#fbbf24">Ich</b>'
       : (ev.painter ? `<b>${escapeHTML(ev.painter.name)}</b>${ev.painter.allianceName ? ` <span class="bmst-muted">[${escapeHTML(ev.painter.allianceName)}]</span>` : ''}` : '<span class="bmst-muted">anderer Spieler</span>');
-    const time = ev.painter?.time ? formatGermanDateTime(ev.painter.time) : `${ev.timeIsExact ? '' : '≈ '}${formatGermanDateTime(ev.time)}`;
+    const time = ev.painter?.time ? formatGermanDateTime(ev.painter.time)
+      : (ev.offline && ev.since) ? `🌙 zwischen ${formatGermanDateTime(ev.since)} und ${formatGermanDateTime(ev.time)}`
+      : `${ev.timeIsExact ? '' : '≈ '}${formatGermanDateTime(ev.time)}`;
     row.innerHTML = `
       <span title="${info.label}">${info.icon}</span>
       <span class="bmst-swatch" title="Soll: ${escapeHTML(ev.expectedName)}" style="background: rgb(${exp[0]},${exp[1]},${exp[2]})"></span>
@@ -524,7 +559,7 @@ function renderChanges(body) {
 }
 
 function filteredEvents() {
-  const list = pixelTracker.events.slice().reverse(); // newest first
+  const list = pixelTracker.allEvents.reverse(); // newest first
   switch (changesFilter) {
     case 'problems': return list.filter(e => e.type !== 'fixed');
     case 'mine': return list.filter(e => e.by === 'me' && e.type !== 'fixed');
