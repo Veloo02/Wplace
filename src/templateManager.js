@@ -799,8 +799,9 @@ export default class TemplateManager {
                 context.fillStyle = 'rgba(255, 0, 0, 0.8)';
                 context.fillRect(gx, gy, mult, mult);
               } else if (st === 2 && this.showUnpaintedAsWrong) {
+                // Option "falsch + leer": empty template pixels are marked red as well
                 context.fillStyle = 'rgba(255, 0, 0, 0.8)';
-                context.fillRect(gx + half, gy + half, 1, 1);
+                context.fillRect(gx, gy, mult, mult);
               }
             }
           }

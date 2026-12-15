@@ -658,6 +658,7 @@ const templateManager = new TemplateManager(name, version, overlayMain); // Cons
 
 // Initialize error map mode from storage
 templateManager.setErrorMapMode(getErrorMapEnabled());
+templateManager.showUnpaintedAsWrong = getErrorMapIncludeMissing();
 const apiManager = new ApiManager(templateManager); // Constructs a new ApiManager object
 
 overlayMain.setApiManager(apiManager); // Sets the API manager
@@ -1432,23 +1433,25 @@ function observeOpacityButton() {
         mapButton.title = 'Error Map View';
 
         // Initialize button appearance based on saved state
-        const initialState = getErrorMapEnabled();
-        if (initialState) {
-            mapButton.style.background = 'linear-gradient(135deg, #10b981, #059669)';
-            mapButton.style.color = 'white';
-        }
+        styleErrorMapButton(mapButton);
 
+        // Click cycles: off -> wrong only -> wrong + empty (missing) -> off
         mapButton.onclick = function() {
-            toggleErrorMapMode();
-            const isEnabled = getErrorMapEnabled();
-            if (isEnabled) {
-                this.style.background = 'linear-gradient(135deg, #10b981, #059669)';
-                this.style.color = 'white';
+            const enabled = getErrorMapEnabled();
+            const includeMissing = getErrorMapIncludeMissing();
+            if (!enabled) {
+                setErrorMapIncludeMissing(false);
+                toggleErrorMapMode(); // -> on
+            } else if (!includeMissing) {
+                setErrorMapIncludeMissing(true);
+                refreshErrorMapTiles();
             } else {
-                this.style.background = '';
-                this.style.color = '';
+                setErrorMapIncludeMissing(false);
+                toggleErrorMapMode(); // -> off
             }
-            overlayMain.handleDisplayStatus(`Error Map ${isEnabled ? 'enabled' : 'disabled'}! ${isEnabled ? 'Green=correct, Red=wrong pixels' : 'Back to normal view'}`);
+            styleErrorMapButton(this);
+            const mode = !getErrorMapEnabled() ? 'aus' : (getErrorMapIncludeMissing() ? 'an – Grün = richtig, Rot = falsch + leer' : 'an – Grün = richtig, Rot = falsch');
+            overlayMain.handleDisplayStatus(`Error Map ${mode}`);
         };
 
         // Add the buttons to our container
@@ -8757,6 +8760,45 @@ function saveErrorMapEnabled(enabled) {
     });
   } catch (error) {
     console.error('❌ Failed to save error map setting:', error);
+  }
+}
+
+/** Error map option: also mark empty (not yet painted) template pixels red
+ * @since 1.1.1 (Steve Marble)
+ */
+function getErrorMapIncludeMissing() {
+  try { return JSON.parse(localStorage.getItem('bmErrorMapIncludeMissing') ?? 'false'); } catch (_) { return false; }
+}
+
+function setErrorMapIncludeMissing(enabled) {
+  try { localStorage.setItem('bmErrorMapIncludeMissing', JSON.stringify(!!enabled)); } catch (_) {}
+  templateManager.showUnpaintedAsWrong = !!enabled;
+}
+
+/** Redraws the visible tiles so the error map change is visible immediately */
+function refreshErrorMapTiles() {
+  templateManager.setTemplatesShouldBeDrawn(false);
+  setTimeout(() => {
+    templateManager.setTemplatesShouldBeDrawn(true);
+    reloadMapTiles();
+  }, 50);
+}
+
+/** Colors the 🗺️ button according to the current error map mode */
+function styleErrorMapButton(button) {
+  if (!button) return;
+  if (!getErrorMapEnabled()) {
+    button.style.background = '';
+    button.style.color = '';
+    button.title = 'Error Map: aus (klicken = falsche Pixel rot)';
+  } else if (!getErrorMapIncludeMissing()) {
+    button.style.background = 'linear-gradient(135deg, #10b981, #059669)';
+    button.style.color = 'white';
+    button.title = 'Error Map: falsche Pixel rot (klicken = auch leere Pixel rot)';
+  } else {
+    button.style.background = 'linear-gradient(135deg, #10b981 0%, #10b981 50%, #ef4444 50%, #ef4444 100%)';
+    button.style.color = 'white';
+    button.title = 'Error Map: falsche + leere Pixel rot (klicken = aus)';
   }
 }
 
