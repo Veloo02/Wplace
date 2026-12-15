@@ -24,6 +24,8 @@ export function initSteveTools(context) {
   injectStyles();
   applyHideDoneColors(getHideDoneColors());
   pixelTracker.onChange(() => scheduleRender());
+  // Keep the Pixel Finder up to date while tiles are being (re)analysed
+  window.addEventListener('steve-tile-analyzed', () => scheduleRender('finder'));
 
   // Add the launcher button next to the Error Map buttons (container is created by main.js)
   const observer = new MutationObserver(() => addLauncher());
@@ -168,11 +170,15 @@ function buildPanel() {
   document.body.appendChild(panel);
 }
 
-function scheduleRender() {
+function scheduleRender(tab = 'changes') {
   updateBadge();
-  if (!panel || activeTab !== 'changes') return;
+  if (!panel || activeTab !== tab) return;
   clearTimeout(renderTimer);
-  renderTimer = setTimeout(render, 400);
+  renderTimer = setTimeout(() => {
+    // Don't re-render while the user is typing in one of our inputs
+    if (panel && panel.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+    render();
+  }, tab === 'finder' ? 1000 : 400);
 }
 
 function updateBadge() {
@@ -222,15 +228,24 @@ function renderFinder(body) {
   hint.textContent = 'Basiert auf den bisher geladenen Tiles (Karte einmal über das ganze Template bewegen). Left = fehlend + falsch.';
   body.appendChild(hint);
 
-  const colors = [...collectColorPixels().values()]
-    .map(c => ({ ...c, left: c.missing + c.wrong }))
+  const all = [...collectColorPixels().values()].map(c => ({ ...c, left: c.missing + c.wrong }));
+  const colors = all
     .filter(c => c.left > 0 && c.left < limit)
     .sort((a, b) => a.left - b.left || a.name.localeCompare(b.name));
+
+  // Diagnostics: how much data do we have?
+  const tileCount = ctx.templateManager?.tileProgress?.size || 0;
+  const diag = document.createElement('div');
+  diag.className = 'bmst-muted';
+  diag.textContent = `Analysierte Tiles: ${tileCount} · Farben im Template: ${all.length} · davon noch offen: ${all.filter(c => c.left > 0).length}`;
+  body.appendChild(diag);
 
   if (colors.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'bmst-empty';
-    empty.textContent = `Keine Farbe mit 1–${limit - 1} Pixel left gefunden 🎉`;
+    empty.textContent = tileCount === 0
+      ? 'Noch keine Tiles analysiert – Template laden und einmal über die Karte scrollen.'
+      : `Keine Farbe mit 1–${limit - 1} Pixel left gefunden 🎉`;
     body.appendChild(empty);
     return;
   }

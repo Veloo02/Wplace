@@ -771,6 +771,7 @@ export default class TemplateManager {
         updatedAt: Date.now()
       });
       debugLog(`[Tile Progress] ${tileCoords}: ${paintedCount}/${requiredCount} painted, ${wrongCount} wrong`);
+      try { window.dispatchEvent(new CustomEvent('steve-tile-analyzed', { detail: { tile: tileCoords } })); } catch (_) {}
     }
 
     // ==================== ERROR MAP MODE ====================
