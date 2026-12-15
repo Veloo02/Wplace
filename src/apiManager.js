@@ -5,8 +5,9 @@
  */
 
 import TemplateManager from "./templateManager.js";
-import { escapeHTML, numberToEncoded, serverTPtoDisplayTP, debugLog } from "./utils.js";
+import { escapeHTML, numberToEncoded, serverTPtoDisplayTP, debugLog, formatGermanDateTime } from "./utils.js";
 import { notifyCanvasChange } from "./tileManager.js";
+import pixelTracker from "./pixelTracker.js";
 
 export default class ApiManager {
 
@@ -41,6 +42,9 @@ export default class ApiManager {
       if (data['source'] === 'blue-marble-canvas-change') {
         debugLog('[Canvas Change] Detected pixel placement request:', data['method'], data['endpoint']);
         notifyCanvasChange();
+        if (data['body'] && data['ok'] !== false) {
+          pixelTracker.recordOwnPaint(data['endpoint'], data['body']); // remember which pixels WE placed
+        }
         return;
       }
 
@@ -100,7 +104,7 @@ export default class ApiManager {
           }
           
           // Log paint data for debugging
-          debugLog('Skirk Marble: Paint Data:', this.userPaintData);
+          debugLog('Steve Marble: Paint Data:', this.userPaintData);
           
           overlay.updateInnerHTML('bm-user-name-content', `<b>Username:</b> ${escapeHTML(dataJSON['name'])}`); // Updates the text content of the username field
           try {
@@ -179,6 +183,8 @@ export default class ApiManager {
             if (idx > 0) {
               const base = parts.slice(0, idx + 1).join('/');
               this.tileServerBase = base; // e.g., https://wplace.live/api/files/s0/tiles
+              const seasonMatch = base.match(/\/s(\d+)\/tiles$/);
+              if (seasonMatch) pixelTracker.season = Number(seasonMatch[1]);
             }
           } catch (_) {}
           
@@ -301,8 +307,12 @@ export default class ApiManager {
     const currentCharges = Math.min(data.current + chargesGained, data.max);
     const chargesText = `${Math.floor(currentCharges)}/${data.max}`;
     
+    // Absolute date/time of the full charge, e.g. "Fr. 18.12.2026 09:17 Uhr"
+    const fullAt = new Date(data.startTime + data.timeToFull);
+    const dateText = formatGermanDateTime(fullAt);
+
     overlay.updateInnerHTML('bm-user-fullcharge-content', 
-      `Full Charge in <b style="color: #f59e0b;">${timeText}</b> <span style="color: #6b7280; font-size: 0.9em;">(${chargesText})</span>`
+      `Full Charge in <b style="color: #f59e0b;">${timeText}</b> <span style="color: #6b7280; font-size: 0.9em;">(${chargesText})</span><br><span style="color: #94a3b8; font-size: 0.9em;">📅 ${dateText}</span>`
     );
     
     // Apply visibility setting

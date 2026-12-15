@@ -6,7 +6,9 @@ import Overlay from './Overlay.js';
 import Observers from './observers.js';
 import ApiManager from './apiManager.js';
 import TemplateManager from './templateManager.js';
-import { debugLog, canvasPosToLatLng, getDebugLoggingEnabled, saveDebugLoggingEnabled } from './utils.js';
+import { debugLog, canvasPosToLatLng, getDebugLoggingEnabled, saveDebugLoggingEnabled, formatGermanDateTime, formatDuration } from './utils.js';
+import pixelTracker from './pixelTracker.js';
+import { initSteveTools, createHideDoneButton, reloadMapTiles } from './steveTools.js';
 
 // Ensure debugLog is globally available to prevent ReferenceError - set it immediately
 if (typeof window !== 'undefined') {
@@ -149,11 +151,22 @@ inject(() => {
     // Check for pixel placement requests (PUT/POST methods that might indicate canvas changes)
     const method = (args[1]?.method || 'GET').toUpperCase();
     if (method === 'PUT' || method === 'POST') {
+      // Pass the paint payload along (colors + coords) so the userscript knows which
+      // pixels *we* placed (used by the "new wrong pixels" tracker)
+      let body = null;
+      try {
+        const rawBody = args[1]?.body;
+        if (typeof rawBody === 'string' && rawBody.length < 2000000 && /\/pixel\/\d+\/\d+/.test(endpointName)) {
+          body = rawBody;
+        }
+      } catch (_) {}
       // Notify that canvas might have changed (pixel placement)
       window.postMessage({
         source: 'blue-marble-canvas-change',
         method: method,
-        endpoint: endpointName
+        endpoint: endpointName,
+        body: body,
+        ok: response.ok
       }, '*');
     }
 
@@ -177,8 +190,17 @@ inject(() => {
         .catch(err => {
           console.error(`%c${name}%c: Failed to parse JSON: `, consoleStyle, '', err);
         });
-    } else if (contentType.includes('image/') && (!endpointName.includes('openfreemap') && !endpointName.includes('maps'))) {
-      // Fetch custom for all images but opensourcemap
+    } else if (
+      contentType.includes('image/') &&
+      (!endpointName.includes('openfreemap') && !endpointName.includes('maps')) &&
+      // Only the map renderer (maplibre) fetches tiles with a Request object.
+      // wplace's own code (color picker, overlay analysis, screenshots) fetches tiles
+      // with a plain URL string and reads the pixels itself - it MUST get the real,
+      // unmodified tile, otherwise the color picker reads our 3x scaled overlay
+      // and returns random colors.
+      (args[0] instanceof Request)
+    ) {
+      // Fetch custom for all map tile images but opensourcemap
 
       const blink = Date.now(); // Current time
 
@@ -236,7 +258,7 @@ inject(() => {
 });
 
 // Imports the CSS file from dist folder on github
-const cssOverlay = GM_getResourceText("CSS-BM-File");
+const cssOverlay = '__STEVE_INLINE_CSS__'; // replaced with the bundled CSS by build/build.js
 GM_addStyle(cssOverlay);
 
 // Add Search Window CSS with Slate Theme (refined UI + centered spawn)
@@ -1289,6 +1311,7 @@ apiManager.spontaneousResponseListener(overlayMain); // Reads spontaneous fetch 
 
 observeBlack(); // Observes the black palette color
 observeOpacityButton(); // Observes and adds the Map button above opacity button
+initSteveTools({ templateManager, overlay: overlayMain, flyTo: (lat, lng, zoom) => flyToLatLng(lat, lng, zoom) }); // Steve Marble features
 
 // Initialize keyboard shortcuts
 initializeKeyboardShortcuts();
@@ -1345,9 +1368,11 @@ function observeBlack() {
       }
 
       // Attempts to find the "Paint Pixel" element for anchoring
-      const paintPixel = black.parentNode.parentNode.parentNode.parentNode.querySelector('h2');
+      const paintPixel = black.parentNode?.parentNode?.parentNode?.parentNode?.querySelector('h2');
 
-      paintPixel.parentNode?.appendChild(move); // Adds the move button
+      // wplace's paint panel layout changed; if the header is gone just skip the button instead of throwing
+      if (!paintPixel?.parentNode) {return;}
+      paintPixel.parentNode.appendChild(move); // Adds the move button
     }
   });
 
@@ -1358,14 +1383,15 @@ function observeBlack() {
  * @since 1.0.0
  */
 function observeOpacityButton() {
-    const observer = new MutationObserver(() => {
+    const ensureButtons = () => {
         // Check if we already added our Map button container
         let mapButtonContainer = document.querySelector('#bm-map-button-container');
         if (mapButtonContainer) return;
 
-        // Busca o container pai diretamente pela classe (não depende mais do título do botão)
-        const opacityContainer = document.querySelector('.absolute.bottom-3.left-3.z-30');
-        if (!opacityContainer) return;
+        // wplace changed its bottom-left container classes several times
+        // (".absolute.bottom-3.left-3.z-30" -> ".bottom-safe-min-3.left-safe-3.absolute.z-30").
+        // We no longer depend on it: wait until the map exists, then add our own fixed container.
+        if (!document.body || !document.querySelector('#map, canvas.maplibregl-canvas')) return;
 
         // Create a new container for the Map button positioned above the opacity button
         mapButtonContainer = document.createElement('div');
@@ -1375,8 +1401,8 @@ function observeOpacityButton() {
             display: flex;
             flex-direction: column;
             gap: 8px;
-            bottom: 230px;
-            left: 12px;
+            bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
+            left: calc(env(safe-area-inset-left, 0px) + 12px);
         `;
 
         // Create the Wrong Pixels button (above Error Map button)
@@ -1432,8 +1458,12 @@ function observeOpacityButton() {
 
         // Insert the Map button container directly into the body with fixed positioning
         document.body.appendChild(mapButtonContainer);
-    });
+    };
+    // Run now, on DOM changes, and periodically (the map may already be fully rendered when we start)
+    ensureButtons();
+    const observer = new MutationObserver(ensureButtons);
     observer.observe(document.body, { childList: true, subtree: true });
+    setInterval(ensureButtons, 2000);
 }
 
 /** Deletes all templates from storage with confirmation dialog
@@ -4084,7 +4114,7 @@ function buildOverlayMain() {
     .addDiv({'id': 'bm-contain-header'})
       .addDiv({'id': 'bm-bar-drag'}).buildElement()
       .addDiv({'id': 'bm-title-container'})
-        .addImg({'alt': 'Blue Marble Icon - Click to minimize/maximize', 'src': 'https://raw.githubusercontent.com/Seris0/Wplace-SkirkMarble/main/dist/assets/Favicon.png', 'style': 'cursor: pointer; width: 42px; height: 42px;'}, 
+        .addImg({'alt': 'Steve Marble Icon - Click to minimize/maximize', 'src': icons.steveLogo, 'style': 'cursor: pointer; width: 42px; height: 42px;'}, 
           (instance, img) => {
           /** Click event handler for overlay minimize/maximize functionality.
            * 
@@ -4385,7 +4415,7 @@ function buildOverlayMain() {
           });
         }
       ).buildElement()
-      .addHeader(1, {'textContent': 'Skirk Marble'}).buildElement()
+      .addHeader(1, {'textContent': 'Steve Marble'}).buildElement()
     .buildElement()
 
     .addDiv({ 
@@ -5738,6 +5768,7 @@ function buildColorFilterOverlay() {
 
     filterContainer.appendChild(filterLabel);
     filterContainer.appendChild(filterSelect);
+    filterContainer.appendChild(createHideDoneButton(true)); // Feature: hide colors with 0 left
 
     // Enhanced mode info section
     const enhancedSection = document.createElement('div');
@@ -7511,6 +7542,7 @@ function buildColorFilterOverlay() {
     
     compactSortContainer.appendChild(sortLabel);
     compactSortContainer.appendChild(compactSortSelect);
+    compactSortContainer.appendChild(createHideDoneButton(true));
     compactCollapsibleContent.appendChild(compactSortContainer);
 
     // Create scrollable content container
@@ -8455,6 +8487,7 @@ function forceTemplateRedraw() {
     templateManager.setTemplatesShouldBeDrawn(false);
     setTimeout(() => {
       templateManager.setTemplatesShouldBeDrawn(true);
+      reloadMapTiles();
       // Update mini tracker after template redraw
       updateMiniTracker();
     }, 100); // Slightly longer delay to ensure redraw is complete
@@ -8744,6 +8777,7 @@ function toggleErrorMapMode() {
     templateManager.setTemplatesShouldBeDrawn(false);
     setTimeout(() => {
       templateManager.setTemplatesShouldBeDrawn(true);
+      reloadMapTiles(); // make maplibre download the tiles again so the error map shows up immediately
     }, 50);
   }
 }
@@ -9659,6 +9693,8 @@ function updateMiniTracker() {
   style.id = 'tracker-styles';
   document.head.appendChild(style);
   
+  updateFinishEstimate(tracker, totalPainted, totalRequired);
+
   debugLog(`Mini tracker updated: ${totalPainted}/${totalRequired} (${progressPercentage}%) - ${totalNeedCrosshair} need crosshair`);
   } catch (error) {
     console.error('❌ Error updating mini tracker:', error);
@@ -9672,6 +9708,74 @@ function updateMiniTracker() {
       }
     }
   }
+}
+
+/** Feature: estimated finish date.
+ * Adds (once) a small box under the mini tracker with a player count (1-20) and a target %.
+ * Assumes every player places 1 pixel per cooldown (30s by default, or the cooldown from /me)
+ * without ever running out of charges.
+ * @param {HTMLElement} tracker - the mini tracker element
+ * @param {number} painted - correctly painted pixels
+ * @param {number} required - total template pixels
+ * @since 1.1.0 (Steve Marble)
+ */
+function updateFinishEstimate(tracker, painted, required) {
+  if (!tracker || !tracker.parentNode) return;
+  let box = document.getElementById('bm-eta-box');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'bm-eta-box';
+    box.style.cssText = `
+      background: linear-gradient(135deg, #1e293b, #334155);
+      border: 1px solid #475569; border-radius: 12px; padding: 10px 14px; margin-top: 6px;
+      color: #f1f5f9; font-size: 0.8rem; display: flex; flex-direction: column; gap: 6px; box-sizing: border-box; width: 100%;
+    `;
+    const savedPlayers = Math.max(1, Math.min(20, parseInt(localStorage.getItem('bmEtaPlayers') || '1', 10) || 1));
+    const savedTarget = Math.max(1, Math.min(100, parseFloat(localStorage.getItem('bmEtaTarget') || '100') || 100));
+    let options = '';
+    for (let i = 1; i <= 20; i++) options += `<option value="${i}" ${i === savedPlayers ? 'selected' : ''}>${i} Spieler</option>`;
+    box.innerHTML = `
+      <div style="font-weight:700;">⏱️ Fertig-Schätzung</div>
+      <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+        <select id="bm-eta-players" style="background:#0f172a; color:#f1f5f9; border:1px solid #475569; border-radius:6px; padding:2px 4px;">${options}</select>
+        <span>Ziel</span>
+        <input id="bm-eta-target" type="number" min="1" max="100" step="0.1" value="${savedTarget}" style="width:62px; background:#0f172a; color:#f1f5f9; border:1px solid #475569; border-radius:6px; padding:2px 4px;">
+        <span>%</span>
+      </div>
+      <div id="bm-eta-result" style="color:#a7f3d0; font-weight:600; line-height:1.35;"></div>
+    `;
+    const playersEl = box.querySelector('#bm-eta-players');
+    const targetEl = box.querySelector('#bm-eta-target');
+    playersEl.addEventListener('change', () => { localStorage.setItem('bmEtaPlayers', playersEl.value); updateMiniTracker(); });
+    targetEl.addEventListener('change', () => { localStorage.setItem('bmEtaTarget', targetEl.value); updateMiniTracker(); });
+    // Stop wplace hotkeys while typing
+    targetEl.addEventListener('keydown', (e) => e.stopPropagation());
+  }
+  // Keep the box directly below the tracker
+  if (box.previousSibling !== tracker) {
+    tracker.parentNode.insertBefore(box, tracker.nextSibling);
+  }
+
+  const resultEl = box.querySelector('#bm-eta-result');
+  const players = Math.max(1, Math.min(20, parseInt(box.querySelector('#bm-eta-players').value, 10) || 1));
+  const target = Math.max(1, Math.min(100, parseFloat(box.querySelector('#bm-eta-target').value) || 100));
+  const cooldownMs = window.skirkChargeData?.cooldownMs || 30000;
+  if (!required) {
+    resultEl.textContent = 'Kein Template geladen';
+    return;
+  }
+  const targetPixels = Math.ceil(required * target / 100);
+  const needed = targetPixels - painted;
+  if (needed <= 0) {
+    resultEl.innerHTML = `✅ ${target}% erreicht!`;
+    return;
+  }
+  const ms = needed * cooldownMs / players;
+  const perDay = Math.round(86400000 / cooldownMs * players);
+  resultEl.innerHTML = `
+    ${formatGermanDateTime(new Date(Date.now() + ms))}<br>
+    <span style="color:#94a3b8; font-weight:500;">noch ${needed.toLocaleString()} px · ${formatDuration(ms)} · ${perDay.toLocaleString()} px/Tag (1 px / ${Math.round(cooldownMs / 1000)}s pro Spieler)</span>
+  `;
 }
 
 function createTopProgressBar() {
@@ -13090,7 +13194,7 @@ function createSearchWindow() {
 <div class="drag-handle"></div>
 <div class="hdr">
   <h3>
-    <img class="skirk-icon" src="https://raw.githubusercontent.com/Seris0/Wplace-SkirkMarble/main/dist/assets/Favicon.png" alt="Blue Marble" style="width:42px;height:42px;">
+    <img class="skirk-icon" src="${icons.steveLogo}" alt="Steve Marble" style="width:42px;height:42px;">
     Location Search
   </h3>
   <div class="actions">

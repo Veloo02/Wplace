@@ -518,3 +518,32 @@ export const colorpalette = [
     "free": false
   }
 ];
+
+/** Formats a date like "Fr. 18.12.2026 09:17 Uhr" (local time of the browser)
+ * @param {Date|number} date
+ * @returns {string}
+ * @since 1.1.0
+ */
+export function formatGermanDateTime(date) {
+  const d = (date instanceof Date) ? date : new Date(date);
+  if (isNaN(d.getTime())) return '–';
+  const days = ['So.', 'Mo.', 'Di.', 'Mi.', 'Do.', 'Fr.', 'Sa.'];
+  const p = (n) => String(n).padStart(2, '0');
+  return `${days[d.getDay()]} ${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())} Uhr`;
+}
+
+/** Formats a duration in ms as "12d 4h 5m" / "4h 5m" / "5m"
+ * @param {number} ms
+ * @returns {string}
+ * @since 1.1.0
+ */
+export function formatDuration(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return '0m';
+  const totalMin = Math.ceil(ms / 60000);
+  const d = Math.floor(totalMin / 1440);
+  const h = Math.floor((totalMin % 1440) / 60);
+  const m = totalMin % 60;
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}

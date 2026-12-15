@@ -90,5 +90,14 @@
   "bm-top-progress-bar": "bm-1X",
   "bm-button-top-bar": "bm-29",
   "bm-missing-pixels-overlay": "bm-1A",
-  "bm-button-missing-pixels": "bm-1E"
+  "bm-button-missing-pixels": "bm-1E",
+  "bm-button-steve-tools": "bm-1U",
+  "bm-steve-tools-styles": "bm-1Y",
+  "bm-hide-done-toggle": "bm-21",
+  "bm-steve-tools": "bm-2t",
+  "bm-eta-players": "bm-2v",
+  "bm-eta-target": "bm-2A",
+  "bm-eta-result": "bm-2B",
+  "bm-hide-done": "bm-2E",
+  "bm-eta-box": "bm-2P"
 }
