@@ -1425,7 +1425,8 @@ function observeOpacityButton() {
         // Initialize button appearance based on saved state
         styleErrorMapButton(mapButton);
 
-        // Click cycles: off -> wrong only -> wrong + empty (missing) -> off
+        // Click cycles: off -> wrong + empty (missing) -> wrong only -> off
+        // (empty template pixels are "wrong" too, so that is the first mode)
         mapButton.onclick = function() {
             // A paused tile refresh freezes the old tiles, so the error map could never change: resume
             if (isTileRefreshPaused()) {
@@ -1435,17 +1436,17 @@ function observeOpacityButton() {
             const enabled = getErrorMapEnabled();
             const includeMissing = getErrorMapIncludeMissing();
             if (!enabled) {
-                setErrorMapIncludeMissing(false);
-                toggleErrorMapMode(); // -> on
-            } else if (!includeMissing) {
                 setErrorMapIncludeMissing(true);
-                refreshErrorMapTiles();
+                toggleErrorMapMode(); // -> on (wrong + empty)
+            } else if (includeMissing) {
+                setErrorMapIncludeMissing(false);
+                refreshErrorMapTiles(); // -> wrong only
             } else {
                 setErrorMapIncludeMissing(false);
                 toggleErrorMapMode(); // -> off
             }
             styleErrorMapButton(this);
-            const mode = !getErrorMapEnabled() ? 'aus' : (getErrorMapIncludeMissing() ? 'an – Grün = richtig, Rot = falsch + leer' : 'an – Grün = richtig, Rot = falsch');
+            const mode = !getErrorMapEnabled() ? 'aus' : (getErrorMapIncludeMissing() ? 'an – Grün = richtig, Rot = falsch + nicht gesetzt' : 'an – Grün = richtig, Rot = nur falsch (nicht gesetzte ohne Markierung)');
             overlayMain.handleDisplayStatus(`Error Map ${mode}`);
             // Diagnosis after the tiles were redrawn: what the analysis found in the loaded tiles
             if (getErrorMapEnabled()) {
@@ -8766,7 +8767,7 @@ function saveErrorMapEnabled(enabled) {
  * @since 1.1.1 (Steve Marble)
  */
 function getErrorMapIncludeMissing() {
-  try { return JSON.parse(localStorage.getItem('bmErrorMapIncludeMissing') ?? 'false'); } catch (_) { return false; }
+  try { return JSON.parse(localStorage.getItem('bmErrorMapIncludeMissing') ?? 'true'); } catch (_) { return true; }
 }
 
 function setErrorMapIncludeMissing(enabled) {
@@ -8808,14 +8809,14 @@ function styleErrorMapButton(button) {
     button.style.background = '';
     button.style.color = '';
     button.title = 'Error Map: aus (klicken = falsche Pixel rot)';
-  } else if (!getErrorMapIncludeMissing()) {
-    button.style.background = 'linear-gradient(135deg, #10b981, #059669)';
-    button.style.color = 'white';
-    button.title = 'Error Map: falsche Pixel rot (klicken = auch leere Pixel rot)';
-  } else {
+  } else if (getErrorMapIncludeMissing()) {
     button.style.background = 'linear-gradient(135deg, #10b981 0%, #10b981 50%, #ef4444 50%, #ef4444 100%)';
     button.style.color = 'white';
-    button.title = 'Error Map: falsche + leere Pixel rot (klicken = aus)';
+    button.title = 'Error Map: falsche + nicht gesetzte Pixel rot (klicken = nur falsche)';
+  } else {
+    button.style.background = 'linear-gradient(135deg, #10b981, #059669)';
+    button.style.color = 'white';
+    button.title = 'Error Map: nur falsche Pixel rot (klicken = aus)';
   }
 }
 
