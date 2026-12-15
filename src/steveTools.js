@@ -292,24 +292,27 @@ function renderFinder(body) {
 
 // ---------------------------------------------------------------- tab: Changes (feature 7)
 
+// Quoted keys: looked up with dynamic strings (TYPE_INFO[ev.type]); the build mangles unquoted keys
 const TYPE_INFO = {
-  damaged: { icon: '💥', label: 'Zerstört (war richtig, jetzt falsch)' },
-  wrong:   { icon: '❌', label: 'Falsch gesetzt (war leer)' },
-  erased:  { icon: '🧽', label: 'Gelöscht (war richtig, jetzt leer)' },
-  fixed:   { icon: '✅', label: 'Richtig gesetzt' }
+  'damaged': { icon: '💥', label: 'Zerstört (war richtig, jetzt falsch)' },
+  'wrong':   { icon: '❌', label: 'Falsch gesetzt (war leer)' },
+  'erased':  { icon: '🧽', label: 'Gelöscht (war richtig, jetzt leer)' },
+  'fixed':   { icon: '✅', label: 'Richtig gesetzt' }
 };
+const typeInfo = (t) => TYPE_INFO[t] || { icon: '•', label: String(t) };
+let changesCursor = 0;
 
 function renderChanges(body) {
   const c = pixelTracker.counters;
   const head = document.createElement('div');
   head.innerHTML = `
     <div class="bmst-stats">
-      <span title="${TYPE_INFO.damaged.label}">💥 ${c.damaged}</span>
-      <span title="${TYPE_INFO.wrong.label}">❌ ${c.wrong}</span>
-      <span title="${TYPE_INFO.erased.label}">🧽 ${c.erased}</span>
-      <span title="${TYPE_INFO.fixed.label}">✅ ${c.fixed}</span>
-      <span title="Von mir">🙋 ${c.mine}</span>
-      <span title="Von anderen">👥 ${c.others}</span>
+      <span title="${typeInfo('damaged').label}">💥 ${c['damaged']}</span>
+      <span title="${typeInfo('wrong').label}">❌ ${c['wrong']}</span>
+      <span title="${typeInfo('erased').label}">🧽 ${c['erased']}</span>
+      <span title="${typeInfo('fixed').label}">✅ ${c['fixed']}</span>
+      <span title="Von mir">🙋 ${c['mine']}</span>
+      <span title="Von anderen">👥 ${c['others']}</span>
     </div>
     <div class="bmst-row">
       <select class="bmst-input">
@@ -320,13 +323,22 @@ function renderChanges(body) {
       </select>
       <button class="bmst-btn" data-act="lookup" title="Für bis zu 25 Pixel nachschlagen, wer sie gesetzt hat">👤 Namen laden</button>
       <button class="bmst-btn" data-act="clear">🗑 Leeren</button>
+      <button class="bmst-btn primary" data-act="next" title="Der Reihe nach zu den geänderten Pixeln springen">▶ Nächster</button>
     </div>
     <div class="bmst-hint">Vergleicht jedes neu geladene Tile mit der vorherigen Version (nur solange die Seite offen ist). Eigene Pixel werden über deine Mal-Anfragen erkannt. Zeit = wann du gemalt hast bzw. wann die Änderung erkannt wurde.</div>
   `;
   const sel = head.querySelector('select');
   sel.value = changesFilter;
   sel.onchange = () => { changesFilter = sel.value; render(); };
-  head.querySelector('[data-act=clear]').onclick = () => { pixelTracker.clear(); render(); };
+  head.querySelector('[data-act=clear]').onclick = () => { pixelTracker.clear(); changesCursor = 0; render(); };
+  head.querySelector('[data-act=next]').onclick = () => {
+    const list = filteredEvents();
+    if (!list.length) return;
+    const i = changesCursor % list.length;
+    changesCursor = i + 1;
+    const ev = list[i];
+    jumpTo(ev.tileX, ev.tileY, ev.px, ev.py, `${typeInfo(ev.type).label} (${i + 1}/${list.length})`);
+  };
   head.querySelector('[data-act=lookup]').onclick = async (e) => {
     const btn = e.currentTarget;
     const todo = filteredEvents().filter(ev => ev.by === 'other' && !ev.painter).slice(0, 25);
@@ -353,7 +365,7 @@ function renderChanges(body) {
   // Summary per painter
   const byName = new Map();
   for (const ev of events) {
-    const n = ev.by === 'me' ? 'Ich' : (ev.painter?.name || '?');
+    const n = ev.by === 'me' ? 'Ich' : (ev.painter?.name || 'anderer Spieler (Name nicht geladen)');
     byName.set(n, (byName.get(n) || 0) + 1);
   }
   const summary = document.createElement('div');
@@ -364,7 +376,7 @@ function renderChanges(body) {
   for (const ev of events.slice(0, 300)) {
     const row = document.createElement('div');
     row.className = 'bmst-event';
-    const info = TYPE_INFO[ev.type];
+    const info = typeInfo(ev.type);
     const exp = ev.expected;
     const act = ev.actual;
     const who = ev.by === 'me'

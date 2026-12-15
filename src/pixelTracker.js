@@ -25,7 +25,8 @@ class PixelTracker {
     /** @type {Array<Object>} */
     this.events = [];
     this.listeners = new Set();
-    this.counters = { damaged: 0, wrong: 0, erased: 0, fixed: 0, mine: 0, others: 0 };
+    // Quoted keys: they are accessed with dynamic strings (counters[type]); the build mangles unquoted keys
+    this.counters = { 'damaged': 0, 'wrong': 0, 'erased': 0, 'fixed': 0, 'mine': 0, 'others': 0 };
     this.season = 0;
     this.lookupCache = new Map(); // "tx,ty,px,py" -> pixel info JSON
   }
