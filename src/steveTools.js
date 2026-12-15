@@ -611,7 +611,7 @@ function renderDisplay(body) {
 /** Makes maplibre download the wplace tiles again so our changes become visible immediately */
 export function reloadMapTiles() {
   try {
-    const map = (typeof unsafeWindow !== 'undefined' ? unsafeWindow : window).bmmap;
+    const map = (typeof unsafeWindow !== 'undefined' ? unsafeWindow : window)['bmmap'];
     // NOTE: maplibre API names MUST be quoted (the build mangles unquoted property names)
     if (!map || typeof map['getStyle'] !== 'function') return false;
     const sources = map['getStyle']()?.['sources'] || {};

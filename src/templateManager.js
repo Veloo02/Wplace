@@ -783,6 +783,7 @@ export default class TemplateManager {
     // ==================== ERROR MAP MODE ====================
     // Green = correct, red = wrong (optionally: red dot = still missing). Uses the analysis above.
     if (this.errorMapEnabled && analyses.length > 0) {
+      const drawn = { green: 0, red: 0, redEmpty: 0, skipped: 0, time: Date.now() };
       try {
         context.globalCompositeOperation = 'source-over';
         for (const { tpl, status, cols, rows, tInfo } of analyses) {
@@ -795,20 +796,23 @@ export default class TemplateManager {
               if (st === 0) continue;
               if (inst && inst.getDisabledColors().length > 0) {
                 const i = ((cy * mult + half) * tInfo.width + (cx * mult + half)) * 4;
-                if (inst.isColorDisabled([tInfo.data[i], tInfo.data[i + 1], tInfo.data[i + 2]])) continue;
+                if (inst.isColorDisabled([tInfo.data[i], tInfo.data[i + 1], tInfo.data[i + 2]])) { drawn.skipped++; continue; }
               }
               const gx = (baseX + cx) * mult;
               const gy = (baseY + cy) * mult;
               if (st === 1 && this.showCorrectPixels) {
                 context.fillStyle = 'rgba(0, 200, 0, 0.6)';
                 context.fillRect(gx, gy, mult, mult);
+                drawn.green++;
               } else if (st === 3 && this.showWrongPixels) {
                 context.fillStyle = 'rgba(255, 0, 0, 0.8)';
                 context.fillRect(gx, gy, mult, mult);
+                drawn.red++;
               } else if (st === 2 && this.showUnpaintedAsWrong) {
                 // Option "falsch + leer": empty template pixels are marked red as well
                 context.fillStyle = 'rgba(255, 0, 0, 0.8)';
                 context.fillRect(gx, gy, mult, mult);
+                drawn.redEmpty++;
               }
             }
           }
@@ -816,6 +820,9 @@ export default class TemplateManager {
       } catch (error) {
         console.warn('Failed to render error map overlay:', error);
       }
+      // What the error map really drew per tile (shown as diagnosis when toggling the error map)
+      if (!this.errorMapDrawn) this.errorMapDrawn = new Map();
+      this.errorMapDrawn.set(tileCoords, drawn);
     }
 
     // Use compatible blob conversion

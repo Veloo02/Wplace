@@ -45,7 +45,7 @@ function inject(callback) {
 }
 
 function flyToLatLng(lat, lng, zoom = 16) {
-  unsafeWindow.bmmap.flyTo({
+  unsafeWindow['bmmap']['flyTo']({
       'center': [lng, lat],
       'zoom': zoom,
   })
@@ -62,49 +62,39 @@ inject(() => {
   const consoleStyle = script?.getAttribute('bm-cStyle') || ''; // Gets the console style value that was passed in. Defaults to no styling if nothing was found
   const fetchedBlobQueue = new Map(); // Blobs being processed
 
-  // Observer to wait for the map to be ready and set window.bmmap
-  const observer = new MutationObserver(mutations => {
-    try {
-      const original = Map.prototype.values;
-      Map.prototype.values = function () {
-        if (Array.from(this).some(arr => arr.some(x => x && x.color))) {
-          return original.call(this);
-        }
-        const temp = original.call(this);
-        const entries = Array.from(temp);
-        
-        if(entries && entries.filter(x=>x['maps'] instanceof Set).length == 0) {
-          return temp;
-        }
-        entries.forEach((x, index) => {
-            if (x && x['maps'] instanceof Set) {
-                Array.from(x['maps']).forEach((y, mapIndex) => {
-                    if(y){
-                      var flyTo = y.flyTo || y['flyTo'];
-                      if (flyTo) {
-                          window.bmmap = y;
-                          Map.prototype.values = original;
-                          observer.disconnect();
-                      }
-                    }
-                });
+  // Finds wplace's maplibre map and stores it as window.bmmap (used for flyTo and tile reloads).
+  // FIX (Steve Marble): the old code re-wrapped Map.prototype.values on every DOM mutation and
+  // returned an already consumed iterator, so every Map.values() on the page (wplace, maplibre and
+  // this script) returned NOTHING until the map was found. Now it is wrapped once, always returns a
+  // fresh iterator and only inspects small Maps.
+  (() => {
+    const originalValues = Map.prototype.values;
+    let found = false;
+    const restore = () => { if (Map.prototype.values === patchedValues) Map.prototype.values = originalValues; };
+    const patchedValues = function () {
+      if (!found && this.size > 0 && this.size <= 64) {
+        try {
+          for (const x of originalValues.call(this)) {
+            const maps = x && x['maps'];
+            if (!(maps instanceof Set)) continue;
+            for (const y of maps) {
+              if (y && typeof y['flyTo'] === 'function' && typeof y['getStyle'] === 'function') {
+                window['bmmap'] = y;
+                found = true;
+                break;
+              }
             }
-            else {
-              return temp;
-            }
-        });
-        
-        return temp;
-      };
-    }
-    catch (e){
-    }
-  });
-
-  observer.observe(document.body, {
-    childList: true,
-    subtree: true
-  });
+            if (found) break;
+          }
+        } catch (_) {}
+        if (found) restore();
+      }
+      return originalValues.call(this);
+    };
+    Map.prototype.values = patchedValues;
+    // Give up after 2 minutes so a changed wplace build can't slow the page down forever
+    setTimeout(restore, 120000);
+  })();
 
   window.addEventListener('message', (event) => {
     const { source, endpoint, blobID, blobData, blink } = event.data;
@@ -1437,6 +1427,11 @@ function observeOpacityButton() {
 
         // Click cycles: off -> wrong only -> wrong + empty (missing) -> off
         mapButton.onclick = function() {
+            // A paused tile refresh freezes the old tiles, so the error map could never change: resume
+            if (isTileRefreshPaused()) {
+                document.querySelector('#bm-button-pause-tiles')?.click();
+            }
+            import('./tileManager.js').then(tm => tm.invalidateCacheForSettingsChange?.());
             const enabled = getErrorMapEnabled();
             const includeMissing = getErrorMapIncludeMissing();
             if (!enabled) {
@@ -1452,6 +1447,10 @@ function observeOpacityButton() {
             styleErrorMapButton(this);
             const mode = !getErrorMapEnabled() ? 'aus' : (getErrorMapIncludeMissing() ? 'an – Grün = richtig, Rot = falsch + leer' : 'an – Grün = richtig, Rot = falsch');
             overlayMain.handleDisplayStatus(`Error Map ${mode}`);
+            // Diagnosis after the tiles were redrawn: what the analysis found in the loaded tiles
+            if (getErrorMapEnabled()) {
+                setTimeout(() => overlayMain.handleDisplayStatus(`Error Map ${mode}\n${errorMapDiagnosis()}`), 4000);
+            }
         };
 
         // Add the buttons to our container
@@ -8773,6 +8772,24 @@ function getErrorMapIncludeMissing() {
 function setErrorMapIncludeMissing(enabled) {
   try { localStorage.setItem('bmErrorMapIncludeMissing', JSON.stringify(!!enabled)); } catch (_) {}
   templateManager.showUnpaintedAsWrong = !!enabled;
+}
+
+/** Short summary of the analysed tiles (shown when the error map is switched on) */
+function errorMapDiagnosis() {
+  let green = 0, red = 0, redEmpty = 0, skipped = 0, tiles = 0, newest = 0;
+  const since = Date.now() - 15000;
+  for (const d of templateManager.errorMapDrawn?.values?.() || []) {
+    if (d.time < since) continue; // only tiles drawn right after the toggle
+    tiles++; green += d.green; red += d.red; redEmpty += d.redEmpty; skipped += d.skipped;
+    newest = Math.max(newest, d.time);
+  }
+  let wrong = 0, missing = 0;
+  for (const t of templateManager.tileProgress?.values?.() || []) { wrong += t.wrong || 0; missing += t.missing || 0; }
+  return `Neu gezeichnete Tiles: ${tiles} · 🟩 ${green} · 🟥 ${red} falsch · 🟥 ${redEmpty} leer` +
+    `${skipped ? ` · ${skipped} ausgefilterte Farbe` : ''}` +
+    ` · Analyse gesamt: ${wrong} falsch / ${missing} leer` +
+    `${isTileRefreshPaused() ? ' · ⚠️ Pause aktiv' : ''}` +
+    ` · v${version}`;
 }
 
 /** Redraws the visible tiles so the error map change is visible immediately */
