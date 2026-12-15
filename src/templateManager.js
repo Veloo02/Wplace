@@ -824,6 +824,33 @@ export default class TemplateManager {
 
 
 
+  /** Everything that changes how a tile is rendered, as a short string (used in the tile cache key)
+   * @returns {string}
+   * @since 1.1.4 (Steve Marble)
+   */
+  getRenderSignature() {
+    const parts = [
+      this.templatesShouldBeDrawn ? 1 : 0,
+      this.errorMapEnabled ? 1 : 0,
+      this.showUnpaintedAsWrong ? 1 : 0,
+      this.showWrongPixels ? 1 : 0,
+      this.showCorrectPixels ? 1 : 0,
+      this.enhanceWrongColors ? 1 : 0,
+      this.getWrongPixelOpacity(),
+      JSON.stringify(this.getCrosshairColor()),
+      this.getBorderEnabled() ? 1 : 0,
+      this.getEnhancedSizeEnabled() ? this.getCrosshairRadius() : 0
+    ];
+    for (const t of (this.templatesArray || [])) {
+      parts.push(`${t.sortID}:${this.isTemplateEnabled(`${t.sortID} ${t.authorID}`) ? 1 : 0}:${[...(t.enhancedColors || [])].sort().join(';')}:${t.getDisabledColors ? t.getDisabledColors().sort().join(';') : ''}`);
+    }
+    // Short hash so the cache key stays small
+    const str = parts.join('|');
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+    return (h >>> 0).toString(36);
+  }
+
   /** Returns the RGBA pixels of a template bitmap (cached per bitmap, templates rarely change)
    * @param {ImageBitmap} bitmap
    * @returns {{width:number,height:number,data:Uint8ClampedArray}}

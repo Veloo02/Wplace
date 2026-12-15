@@ -78,6 +78,29 @@ function initializeSmartTileCache() {
  * @returns {string} Cache key
  * @since 1.0.0
  */
+/** Fast content hash (FNV-1a over the PNG bytes). The old key used only the blob SIZE, so a tile
+ * where a pixel changed but the PNG kept its size was served from cache (stale map, missed changes).
+ * @since 1.1.4 (Steve Marble) */
+async function hashBlob(blob) {
+  try {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let h = 0x811c9dc5;
+    for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 0x01000193); }
+    return `${bytes.length}_${(h >>> 0).toString(36)}`;
+  } catch (_) { return `${blob?.size}_${blob?.type}`; }
+}
+
+/** Cache key that includes the tile content AND all render settings (error map mode, wrong pixel
+ * opacity, crosshair, enhanced/disabled colors...). The old key ignored the settings, so toggling
+ * e.g. the error map returned old cached tiles.
+ * @since 1.1.4 (Steve Marble) */
+async function buildCacheKey(tileCoords, templateManager, tileBlob) {
+  const base = generateCacheKey(tileCoords, templateManager.templatesArray, null);
+  let settings = '';
+  try { settings = templateManager.getRenderSignature ? templateManager.getRenderSignature() : ''; } catch (_) {}
+  return `${base}_${settings}_${tileBlob ? await hashBlob(tileBlob) : 'nodata'}`;
+}
+
 function generateCacheKey(tileCoords, templateArray, tileBlob) {
   // Format coordinates consistently
   const coordsKey = Array.isArray(tileCoords) ? 
@@ -260,7 +283,7 @@ export function initializeTileRefreshPause(templateManager) {
     // Wrap the original function with smart caching and freeze functionality
     templateManager.drawTemplateOnTile = async function(tileBlob, tileCoords) {
       // Generate cache key for smart cache
-      const cacheKey = generateCacheKey(tileCoords, this.templatesArray, tileBlob);
+      const cacheKey = await buildCacheKey(tileCoords, this, tileBlob);
       
       // Try to get from smart cache first (if enabled and not paused)
       if (!tileRefreshPaused && smartTileCacheEnabled) {
@@ -328,7 +351,7 @@ function applyTileRefreshPause(templateManager) {
     if (originalDrawTemplateOnTile) {
       templateManager.drawTemplateOnTile = async function(tileBlob, tileCoords) {
         // Generate cache key for smart cache
-        const cacheKey = generateCacheKey(tileCoords, this.templatesArray, tileBlob);
+        const cacheKey = await buildCacheKey(tileCoords, this, tileBlob);
         
         // Try to get from smart cache first
         if (smartTileCacheEnabled) {
