@@ -85,6 +85,7 @@ export default class ApiManager {
             ));
           }
           this.templateManager.userID = dataJSON['id'];
+          pixelTracker.myUserId = dataJSON['id']; // used to recognise our own pixels via pixel info lookup
           
           // Store paint/cooldown information for external access
           this.userPaintData = {
