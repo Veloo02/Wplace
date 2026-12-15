@@ -78,7 +78,7 @@ export function createHideDoneButton(compact = false) {
   const btn = document.createElement('button');
   btn.className = 'bm-hide-done-toggle';
   btn.type = 'button';
-  btn.dataset.compact = compact ? '1' : '0';
+  btn.setAttribute('data-compact', compact ? '1' : '0');
   btn.style.cssText = `
     padding: ${compact ? '2px 6px' : '6px 10px'}; border-radius: 6px; cursor: pointer; white-space: nowrap;
     border: 1px solid rgba(255,255,255,0.2); color: white; font-size: ${compact ? '0.75em' : '0.85em'};
@@ -90,7 +90,7 @@ export function createHideDoneButton(compact = false) {
 
 function updateHideDoneButton(btn) {
   const on = getHideDoneColors();
-  const compact = btn.dataset.compact === '1';
+  const compact = btn.getAttribute('data-compact') === '1';
   btn.textContent = on ? (compact ? '👁 0 Left' : '👁 Fertige einblenden') : (compact ? '🙈 0 Left' : '🙈 Fertige (0 Left) ausblenden');
   btn.title = on ? 'Farben mit 0 Left wieder anzeigen' : 'Farben mit 0 Left (und ungenutzte Farben) ausblenden';
   btn.style.background = on ? 'linear-gradient(135deg, #10b981, #059669)' : 'rgba(0,0,0,0.3)';
@@ -162,7 +162,7 @@ function buildPanel() {
   `;
   panel.querySelector('.bmst-close').onclick = () => { panel.remove(); panel = null; };
   panel.querySelectorAll('.bmst-tabs button').forEach(b => {
-    b.onclick = () => { activeTab = b.dataset.tab; render(); };
+    b.onclick = () => { activeTab = b.getAttribute('data-tab'); render(); };
   });
   // Don't let wplace react to keys typed into our inputs
   panel.addEventListener('keydown', (e) => e.stopPropagation());
@@ -195,7 +195,7 @@ function updateBadge() {
 
 function render() {
   if (!panel) return;
-  panel.querySelectorAll('.bmst-tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === activeTab));
+  panel.querySelectorAll('.bmst-tabs button').forEach(b => b.classList.toggle('active', b.getAttribute('data-tab') === activeTab));
   updateBadge();
   const body = panel.querySelector('.bmst-body');
   const scroll = body.scrollTop;
@@ -417,7 +417,7 @@ function filteredEvents() {
 
 function renderDisplay(body) {
   const tm = ctx.templateManager;
-  const op = Math.round(tm.getWrongPixelOpacity() * 100);
+  const op = Math.round((tm.getWrongPixelOpacity() || 0) * 100);
   const box = document.createElement('div');
   box.innerHTML = `
     <div class="bmst-card">
@@ -448,7 +448,7 @@ function renderDisplay(body) {
   };
   range.oninput = () => { val.textContent = `${range.value}%`; };
   range.onchange = () => apply(Number(range.value));
-  box.querySelectorAll('[data-op]').forEach(b => { b.onclick = () => apply(Number(b.dataset.op)); });
+  box.querySelectorAll('[data-op]').forEach(b => { b.onclick = () => apply(Number(b.getAttribute('data-op'))); });
   box.querySelector('[data-hide-done]').appendChild(createHideDoneButton(false));
   body.appendChild(box);
 }
@@ -457,15 +457,19 @@ function renderDisplay(body) {
 export function reloadMapTiles() {
   try {
     const map = (typeof unsafeWindow !== 'undefined' ? unsafeWindow : window).bmmap;
-    if (!map?.getStyle) return false;
-    const sources = map.getStyle().sources || {};
+    // NOTE: maplibre API names MUST be quoted (the build mangles unquoted property names)
+    if (!map || typeof map['getStyle'] !== 'function') return false;
+    const sources = map['getStyle']()?.['sources'] || {};
     let reloaded = 0;
-    for (const [id, src] of Object.entries(sources)) {
-      if (src.type === 'raster' && Array.isArray(src.tiles) && src.tiles.some(t => t.includes('/tiles/'))) {
-        const source = map.getSource(id);
-        if (source?.setTiles) { source.setTiles([...src.tiles]); reloaded++; }
+    for (const id of Object.keys(sources)) {
+      const src = sources[id];
+      const tiles = src?.['tiles'];
+      if (src?.['type'] === 'raster' && Array.isArray(tiles) && tiles.some(t => String(t).includes('/tiles/'))) {
+        const source = map['getSource'](id);
+        if (source && typeof source['setTiles'] === 'function') { source['setTiles']([...tiles]); reloaded++; }
       }
     }
+    if (reloaded && typeof map['triggerRepaint'] === 'function') map['triggerRepaint']();
     return reloaded > 0;
   } catch (e) {
     console.warn('[Steve Tools] could not reload tiles', e);

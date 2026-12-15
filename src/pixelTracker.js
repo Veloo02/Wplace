@@ -39,8 +39,8 @@ class PixelTracker {
       const tx = Number(m[2]);
       const ty = Number(m[3]);
       const body = JSON.parse(bodyText);
-      const colors = body?.colors || [];
-      const coords = body?.coords || [];
+      const colors = body?.['colors'] || []; // quoted: the build mangles unquoted property names
+      const coords = body?.['coords'] || [];
       const now = Date.now();
       for (let i = 0; i < colors.length; i++) {
         const px = coords[i * 2];
@@ -140,13 +140,14 @@ class PixelTracker {
       json = await res.json();
       this.lookupCache.set(key, json);
     }
-    const by = json?.paintedBy || {};
+    // NOTE: server JSON fields MUST be accessed with quoted names (the build mangles unquoted ones)
+    const by = json?.['paintedBy'] || {};
     // The API does not document a timestamp; use one if a future version adds it
-    const rawTime = json?.paintedAt ?? json?.timestamp ?? json?.date ?? by?.paintedAt ?? null;
+    const rawTime = json?.['paintedAt'] ?? json?.['timestamp'] ?? json?.['date'] ?? by?.['paintedAt'] ?? null;
     event.painter = {
-      id: by.id ?? null,
-      name: by.name || (by.id === 0 ? 'nobody' : 'unknown'),
-      allianceName: by.allianceName || '',
+      id: by['id'] ?? null,
+      name: by['name'] || (by['id'] === 0 ? 'nobody' : 'unknown'),
+      allianceName: by['allianceName'] || '',
       time: rawTime ? new Date(rawTime).getTime() : null
     };
     return event.painter;
