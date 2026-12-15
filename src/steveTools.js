@@ -25,7 +25,6 @@ export function initSteveTools(context) {
   applyHideDoneColors(getHideDoneColors());
   pixelTracker.onChange(() => scheduleRender());
   // Keep the Pixel Finder up to date while tiles are being (re)analysed
-  window.addEventListener('steve-tile-analyzed', () => scheduleRender('finder'));
 
   // Add the launcher button next to the Error Map buttons (container is created by main.js)
   const observer = new MutationObserver(() => addLauncher());
@@ -105,6 +104,93 @@ function colorNameOf(key) {
     if (c[0] === r && c[1] === g && c[2] === b) return colorpalette[i].name;
   }
   return `rgb(${key})`;
+}
+
+// ---------------------------------------------------------------- template scanner (Pixel Finder data)
+// Downloads every wplace tile that the enabled templates cover (plain fetch with a URL string, so the
+// download is NOT altered by our overlay hook) and compares it with the template pixel by pixel.
+// Independent of what is on screen, so it also finds pixels in areas you never scrolled to.
+let scanState = { running: false, done: 0, total: 0, result: null, time: 0, error: null };
+const MAX_PIXELS_PER_COLOR = 5000;
+
+async function scanTemplates() {
+  if (scanState.running) return;
+  const tm = ctx.templateManager;
+  scanState = { running: true, done: 0, total: 0, result: null, time: 0, error: null };
+  render();
+  try {
+    // Group the chunks of all enabled templates by tile
+    const tiles = new Map(); // "x,y" -> [{bitmap, offX, offY}]
+    for (const t of (tm.templatesArray || [])) {
+      if (!tm.isTemplateEnabled(`${t.sortID} ${t.authorID}`)) continue;
+      for (const [key, bitmap] of Object.entries(t.chunked || {})) {
+        const [tx, ty, px, py] = key.split(',').map(Number);
+        const tileKey = `${tx},${ty}`;
+        if (!tiles.has(tileKey)) tiles.set(tileKey, []);
+        tiles.get(tileKey).push({ bitmap, offX: px, offY: py });
+      }
+    }
+    scanState.total = tiles.size;
+    const season = pixelTracker.season || 0;
+    const mult = tm.drawMult || 3;
+    const half = Math.floor(mult / 2);
+    const result = new Map(); // colorKey -> entry
+
+    for (const [tileKey, chunks] of tiles) {
+      const [tileX, tileY] = tileKey.split(',').map(Number);
+      let real = null, realW = 1000, realH = 1000;
+      const res = await fetch(`https://backend.wplace.live/files/s${season}/tiles/${tileX}/${tileY}.png`, { cache: 'no-store' });
+      if (res.ok) {
+        const bmp = await createImageBitmap(await res.blob());
+        realW = bmp.width; realH = bmp.height;
+        const c = new OffscreenCanvas(realW, realH);
+        const cx2 = c.getContext('2d', { willReadFrequently: true });
+        cx2.drawImage(bmp, 0, 0);
+        real = cx2.getImageData(0, 0, realW, realH).data;
+      } else if (res.status !== 404) {
+        throw new Error(`Tile ${tileKey}: HTTP ${res.status}`);
+      } // 404 = nothing painted in this tile yet -> everything missing
+
+      for (const { bitmap, offX, offY } of chunks) {
+        const info = tm.getTemplateBitmapData(bitmap);
+        const cols = Math.floor(info.width / mult), rows = Math.floor(info.height / mult);
+        for (let cy = 0; cy < rows; cy++) {
+          const ny = offY + cy;
+          if (ny >= realH) break;
+          for (let cx = 0; cx < cols; cx++) {
+            const nx = offX + cx;
+            if (nx >= realW) break;
+            const ti = ((cy * mult + half) * info.width + (cx * mult + half)) * 4;
+            if (info.data[ti + 3] < 64) continue;
+            const r = info.data[ti], g = info.data[ti + 1], b = info.data[ti + 2];
+            if (r === 222 && g === 250 && b === 206) continue; // #deface
+            const colorKey = `${r},${g},${b}`;
+            let e = result.get(colorKey);
+            if (!e) { e = { colorKey, name: colorNameOf(colorKey), missing: 0, wrong: 0, required: 0, pixels: [], truncated: false }; result.set(colorKey, e); }
+            e.required++;
+            const pi = (ny * realW + nx) * 4;
+            let kind = null;
+            if (!real || real[pi + 3] < 64) { e.missing++; kind = 'missing'; }
+            else if (real[pi] !== r || real[pi + 1] !== g || real[pi + 2] !== b) { e.wrong++; kind = 'wrong'; }
+            if (kind) {
+              if (e.pixels.length < MAX_PIXELS_PER_COLOR) e.pixels.push({ tileX, tileY, px: nx, py: ny, kind });
+              else e.truncated = true;
+            }
+          }
+        }
+        await new Promise(r => setTimeout(r, 0)); // keep the page responsive
+      }
+      scanState.done++;
+      if (panel && activeTab === 'finder') render();
+    }
+    scanState.result = result;
+    scanState.time = Date.now();
+  } catch (e) {
+    console.warn('[Steve Tools] scan failed', e);
+    scanState.error = e.message || String(e);
+  }
+  scanState.running = false;
+  render();
 }
 
 /** Aggregates per color: left (missing + wrong) and all known pixel positions */
@@ -220,24 +306,46 @@ function renderFinder(body) {
   `;
   const input = top.querySelector('input');
   input.onchange = () => { localStorage.setItem(FINDER_LIMIT_KEY, String(Math.max(1, parseInt(input.value, 10) || 10))); render(); };
-  top.querySelector('[data-act=refresh]').onclick = () => render();
+  top.querySelector('[data-act=refresh]').title = 'Template neu scannen';
+  top.querySelector('[data-act=refresh]').onclick = () => scanTemplates();
   body.appendChild(top);
 
   const hint = document.createElement('div');
   hint.className = 'bmst-hint';
-  hint.textContent = 'Basiert auf den bisher geladenen Tiles (Karte einmal über das ganze Template bewegen). Left = fehlend + falsch.';
+  hint.textContent = 'Scannt alle Tiles deiner aktiven Templates direkt bei wplace (auch Bereiche, die du nicht angeschaut hast). Left = fehlend + falsch. ↻ = neu scannen.';
   body.appendChild(hint);
 
-  const all = [...collectColorPixels().values()].map(c => ({ ...c, left: c.missing + c.wrong }));
+  // Start a scan automatically the first time (or if the last one is older than 2 minutes)
+  if (!scanState.running && !scanState.error && (!scanState.result || Date.now() - scanState.time > 120000)) {
+    setTimeout(scanTemplates, 0);
+  }
+  if (scanState.running) {
+    const st = document.createElement('div');
+    st.className = 'bmst-empty';
+    st.textContent = `⏳ Scanne Tiles… ${scanState.done}/${scanState.total || '?'}`;
+    body.appendChild(st);
+    return;
+  }
+  if (scanState.error) {
+    const st = document.createElement('div');
+    st.className = 'bmst-empty';
+    st.textContent = `⚠️ Scan fehlgeschlagen: ${scanState.error} – ↻ zum erneut Versuchen`;
+    body.appendChild(st);
+    return;
+  }
+
+  const source = scanState.result || collectColorPixels();
+  const all = [...source.values()].map(c => ({ ...c, left: c.missing + c.wrong }));
   const colors = all
     .filter(c => c.left > 0 && c.left < limit)
     .sort((a, b) => a.left - b.left || a.name.localeCompare(b.name));
 
   // Diagnostics: how much data do we have?
-  const tileCount = ctx.templateManager?.tileProgress?.size || 0;
+  const tileCount = scanState.result ? scanState.total : (ctx.templateManager?.tileProgress?.size || 0);
   const diag = document.createElement('div');
   diag.className = 'bmst-muted';
-  diag.textContent = `Analysierte Tiles: ${tileCount} · Farben im Template: ${all.length} · davon noch offen: ${all.filter(c => c.left > 0).length}`;
+  const when = scanState.time ? ` · Scan ${new Date(scanState.time).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : '';
+  diag.textContent = `Gescannte Tiles: ${tileCount} · Farben im Template: ${all.length} · davon noch offen: ${all.filter(c => c.left > 0).length}${when}`;
   body.appendChild(diag);
 
   if (colors.length === 0) {
