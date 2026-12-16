@@ -797,10 +797,8 @@ export default class TemplateManager {
             for (let cx = 0; cx < cols; cx++) {
               const st = status[cy * cols + cx];
               if (st === 0) continue;
-              if (inst && inst.getDisabledColors().length > 0) {
-                const i = ((cy * mult + half) * tInfo.width + (cx * mult + half)) * 4;
-                if (inst.isColorDisabled([tInfo.data[i], tInfo.data[i + 1], tInfo.data[i + 2]])) { drawn.skipped++; continue; }
-              }
+              // The Color Filter is ignored here on purpose: the error map always checks the WHOLE
+              // template (filtered colors are only hidden in the normal template view)
               const gx = (baseX + cx) * mult;
               const gy = (baseY + cy) * mult;
               if (st === 1 && this.showCorrectPixels) {
@@ -908,7 +906,7 @@ export default class TemplateManager {
         else if (actual) {
           const st = actual[3] < 64 ? 'leer' : (actual[0] === tc[0] && actual[1] === tc[1] && actual[2] === tc[2] ? 'RICHTIG' : 'falsch');
           info += ` · Status: ${st}`;
-          if (t.isColorDisabled?.([tc[0], tc[1], tc[2]])) info += ' · Farbe im Color Filter aus';
+          if (t.isColorDisabled?.([tc[0], tc[1], tc[2]])) info += ' · Farbe im Color Filter aus (Error-Map prüft sie trotzdem)';
         }
         // Neighbourhood: does the template have color around this pixel at all?
         let opaque = 0;
