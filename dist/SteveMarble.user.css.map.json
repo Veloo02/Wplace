@@ -103,5 +103,8 @@
   "bm-errormap-badge": "bm-2r",
   "bm-eta-flag": "bm-2Z",
   "bm-panel-layout-style": "bm-28",
-  "bm-status-header": "bm-2w"
+  "bm-status-header": "bm-2w",
+  "bm-update-button": "bm-2y",
+  "bm-update-pulse": "bm-2G",
+  "bm-update-style": "bm-2H"
 }
