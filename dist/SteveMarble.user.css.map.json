@@ -101,5 +101,7 @@
   "bm-hide-done": "bm-2E",
   "bm-eta-box": "bm-2P",
   "bm-errormap-badge": "bm-2r",
-  "bm-eta-flag": "bm-2Z"
+  "bm-eta-flag": "bm-2Z",
+  "bm-panel-layout-style": "bm-28",
+  "bm-status-header": "bm-2w"
 }
