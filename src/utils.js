@@ -547,3 +547,76 @@ export function formatDuration(ms) {
   if (h > 0) return `${h}h ${m}m`;
   return `${m}m`;
 }
+
+// ---------------------------------------------------------------- fast PNG encoder (Steve Marble 1.2.3)
+let crcTable = null;
+function crc32(bytes, start, end, crc = 0xFFFFFFFF) {
+  if (!crcTable) {
+    crcTable = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      crcTable[n] = c >>> 0;
+    }
+  }
+  for (let i = start; i < end; i++) crc = crcTable[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  return crc;
+}
+
+/** Encodes RGBA pixels as an UNCOMPRESSED PNG (deflate "stored" blocks). Bigger than a normal
+ * PNG, but ~50x faster than canvas.convertToBlob (no compression), which made the color picker slow.
+ * @param {Uint8ClampedArray|Uint8Array} rgba
+ * @param {number} width
+ * @param {number} height
+ * @returns {Blob} image/png
+ * @since 1.2.3 (Steve Marble) */
+export function encodePngFast(rgba, width, height) {
+  const rowLen = width * 4 + 1;
+  const rawLen = rowLen * height;
+  const blocks = Math.ceil(rawLen / 65535) || 1;
+  const zlibLen = 2 + rawLen + blocks * 5 + 4;
+  const total = 8 + (12 + 13) + (12 + zlibLen) + 12;
+  const out = new Uint8Array(total);
+  const dv = new DataView(out.buffer);
+  let p = 0;
+  out.set([137, 80, 78, 71, 13, 10, 26, 10], 0); p = 8;
+  // IHDR
+  dv.setUint32(p, 13); p += 4;
+  const ihdrStart = p;
+  out.set([73, 72, 68, 82], p); p += 4;
+  dv.setUint32(p, width); p += 4;
+  dv.setUint32(p, height); p += 4;
+  out[p++] = 8; out[p++] = 6; out[p++] = 0; out[p++] = 0; out[p++] = 0; // 8 bit RGBA
+  dv.setUint32(p, (crc32(out, ihdrStart, p) ^ 0xFFFFFFFF) >>> 0); p += 4;
+  // IDAT
+  dv.setUint32(p, zlibLen); p += 4;
+  const idatStart = p;
+  out.set([73, 68, 65, 84], p); p += 4;
+  out[p++] = 0x78; out[p++] = 0x01; // zlib header, no compression
+  let a1 = 1, a2 = 0; // adler32
+  let remaining = rawLen, row = 0, col = 0; // col = byte position within the current row (0 = filter byte)
+  while (remaining > 0) {
+    const len = Math.min(65535, remaining);
+    remaining -= len;
+    out[p++] = remaining === 0 ? 1 : 0;
+    out[p++] = len & 255; out[p++] = len >>> 8;
+    out[p++] = (~len) & 255; out[p++] = ((~len) >>> 8) & 255;
+    for (let i = 0; i < len; i++) {
+      let b;
+      if (col === 0) b = 0; // filter: none
+      else b = rgba[row * width * 4 + col - 1];
+      out[p++] = b;
+      a1 += b; if (a1 >= 65521) a1 -= 65521;
+      a2 += a1; if (a2 >= 65521) a2 -= 65521;
+      if (++col === rowLen) { col = 0; row++; }
+    }
+  }
+  dv.setUint32(p, ((a2 << 16) | a1) >>> 0); p += 4;
+  dv.setUint32(p, (crc32(out, idatStart, p) ^ 0xFFFFFFFF) >>> 0); p += 4;
+  // IEND
+  dv.setUint32(p, 0); p += 4;
+  const iendStart = p;
+  out.set([73, 69, 78, 68], p); p += 4;
+  dv.setUint32(p, (crc32(out, iendStart, p) ^ 0xFFFFFFFF) >>> 0); p += 4;
+  return new Blob([out], { type: 'image/png' });
+}

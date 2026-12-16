@@ -194,12 +194,25 @@ export default class ApiManager {
 
           // Color picker request: real tile with the template colors on top (native size)
           if (data['picker']) {
-            let pickerBlob = null;
-            try { pickerBlob = await this.templateManager.buildPickerTile(blobData, tileCoordsTile); } catch (e) { console.warn('Steve Marble: picker tile failed', e); }
-            window.postMessage({ source: 'blue-marble', blobID: blobUUID, blobData: pickerBlob || blobData });
+            const tm = this.templateManager;
+            let answer = null;
+            try {
+              if (blobData === 'cached') {
+                // Fast path: tile the map loaded during the last 60 s (no network request)
+                const key = `${tileCoordsTile[0]},${tileCoordsTile[1]}`;
+                const recent = tm.recentRealTiles?.get(key);
+                if (recent && Date.now() - recent.time < 60000 && tm.getPickerPreferTemplate()) {
+                  answer = (await tm.buildPickerTile(recent.blob, tileCoordsTile)) || recent.blob;
+                }
+              } else {
+                answer = (await tm.buildPickerTile(blobData, tileCoordsTile)) || blobData;
+              }
+            } catch (e) { console.warn('Steve Marble: picker tile failed', e); }
+            window.postMessage({ source: 'blue-marble', blobID: blobUUID, blobData: answer || 'miss' });
             break;
           }
           
+          this.templateManager.rememberRealTile(tileCoordsTile, blobData);
           const templateBlob = await this.templateManager.drawTemplateOnTile(blobData, tileCoordsTile);
 
           window.postMessage({

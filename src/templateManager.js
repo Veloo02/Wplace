@@ -1,5 +1,5 @@
 import Template from "./Template.js";
-import { base64ToUint8, uint8ToBase64, numberToEncoded, debugLog } from "./utils.js";
+import { base64ToUint8, uint8ToBase64, numberToEncoded, debugLog, encodePngFast } from "./utils.js";
 import { clearFrozenTileCache } from "./tileManager.js";
 import pixelTracker from "./pixelTracker.js";
 
@@ -839,6 +839,18 @@ export default class TemplateManager {
 
 
 
+  /** Keeps the real tile the map just loaded for a moment, so the color picker can answer
+   * without downloading it again.
+   * @since 1.2.3 (Steve Marble) */
+  rememberRealTile(tileCoords, blob) {
+    if (!(blob instanceof Blob)) return;
+    if (!this.recentRealTiles) this.recentRealTiles = new Map();
+    const key = `${Number(tileCoords[0])},${Number(tileCoords[1])}`;
+    this.recentRealTiles.delete(key);
+    this.recentRealTiles.set(key, { blob, time: Date.now() });
+    while (this.recentRealTiles.size > 60) this.recentRealTiles.delete(this.recentRealTiles.keys().next().value);
+  }
+
   /** Whether the color picker should return the template color (default: yes)
    * @since 1.2.0 (Steve Marble) */
   getPickerPreferTemplate() {
@@ -872,6 +884,14 @@ export default class TemplateManager {
     // Lowest priority first, so higher templates win (same order as drawing)
     parts.sort((a, b) => a.template.sortID - b.template.sortID);
 
+    // Cache: the same tile is picked many times in a row (key = tile + content + settings)
+    const bytes = new Uint8Array(await tileBlob.arrayBuffer());
+    let hsh = 0x811c9dc5;
+    for (let i = 0; i < bytes.length; i++) { hsh ^= bytes[i]; hsh = Math.imul(hsh, 0x01000193); }
+    const cacheKey = `${tileKey}|${bytes.length}|${hsh >>> 0}|${this.getRenderSignature()}`;
+    if (!this.pickerCache) this.pickerCache = new Map();
+    if (this.pickerCache.has(cacheKey)) return this.pickerCache.get(cacheKey);
+
     const bmp = await createImageBitmap(tileBlob);
     const w = bmp.width, h = bmp.height;
     const canvas = (typeof OffscreenCanvas !== 'undefined') ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
@@ -903,9 +923,11 @@ export default class TemplateManager {
         }
       }
     }
-    if (!changed) return null;
-    ctx.putImageData(img, 0, 0);
-    return canvas.convertToBlob ? await canvas.convertToBlob({ type: 'image/png' }) : await new Promise(r => canvas.toBlob(r, 'image/png'));
+    // Uncompressed PNG: canvas.convertToBlob (compressed) took ~1 s per tile
+    const result = changed ? encodePngFast(px, w, h) : null;
+    this.pickerCache.set(cacheKey, result);
+    while (this.pickerCache.size > 6) this.pickerCache.delete(this.pickerCache.keys().next().value);
+    return result;
   }
 
   /** Everything that changes how a tile is rendered, as a short string (used in the tile cache key)

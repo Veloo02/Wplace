@@ -127,6 +127,23 @@ inject(() => {
   // Overrides fetch
   window.fetch = async function(...args) {
 
+    // Color picker (eyedropper) shape: fetch(tileUrl, {}). Answer instantly from the tile the map
+    // loaded a moment ago (no network round trip), with the template colors on top.
+    const pickerShape = typeof args[0] === 'string' && args.length === 2 &&
+      args[1] && typeof args[1] === 'object' && Object.keys(args[1]).length === 0 &&
+      /\/tiles\/\d+\/\d+\.png/.test(args[0]);
+    if (pickerShape) {
+      try {
+        const fast = await new Promise((resolve) => {
+          const blobUUID = crypto.randomUUID();
+          const timer = setTimeout(() => { fetchedBlobQueue.delete(blobUUID); resolve(null); }, 1500);
+          fetchedBlobQueue.set(blobUUID, (b) => { clearTimeout(timer); resolve(b instanceof Blob ? b : null); });
+          window.postMessage({ source: 'blue-marble', endpoint: args[0], blobID: blobUUID, blobData: 'cached', picker: true });
+        });
+        if (fast) return new Response(fast, { status: 200, headers: { 'content-type': 'image/png' } });
+      } catch (_) {}
+    }
+
     const response = await originalFetch.apply(this, args); // Sends a fetch
     const cloned = response.clone(); // Makes a copy of the response
 
@@ -163,9 +180,7 @@ inject(() => {
     // pixels, so the picker returns the TEMPLATE color (= the color that has to be painted).
     // Only this exact call shape is changed: wplace's own overlay analysis and downloads use other
     // fetch options and keep getting the real tile.
-    const isPickerFetch = typeof args[0] === 'string' && args.length === 2 &&
-      args[1] && typeof args[1] === 'object' && Object.keys(args[1]).length === 0 &&
-      /\/tiles\/\d+\/\d+\.png/.test(args[0]) && response.ok && contentType.includes('image/');
+    const isPickerFetch = pickerShape && response.ok && contentType.includes('image/');
     if (isPickerFetch) {
       try {
         const blob = await cloned.blob();
@@ -174,7 +189,7 @@ inject(() => {
           const timer = setTimeout(() => { fetchedBlobQueue.delete(blobUUID); resolve(response); }, 3000); // fallback: real tile
           fetchedBlobQueue.set(blobUUID, (blobProcessed) => {
             clearTimeout(timer);
-            resolve(blobProcessed ? new Response(blobProcessed, { headers: cloned.headers, status: cloned.status, statusText: cloned.statusText }) : response);
+            resolve(blobProcessed instanceof Blob ? new Response(blobProcessed, { headers: cloned.headers, status: cloned.status, statusText: cloned.statusText }) : response);
           });
           window.postMessage({ source: 'blue-marble', endpoint: endpointName, blobID: blobUUID, blobData: blob, picker: true });
         });
