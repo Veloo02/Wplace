@@ -144,6 +144,7 @@ export default class ApiManager {
           }
           
           this.coordsTilePixel = [...coordsTile, ...coordsPixel]; // Combines the two arrays such that [x, y, x, y]
+          try { this.templateManager.lastClickedPixel = this.coordsTilePixel.map(Number); } catch (_) {} // Steve Tools: pixel diagnosis
           const displayTP = serverTPtoDisplayTP(coordsTile, coordsPixel);
           
           const spanElements = document.querySelectorAll('span'); // Retrieves all span elements

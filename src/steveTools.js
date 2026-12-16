@@ -593,6 +593,12 @@ function renderDisplay(body) {
       <div class="bmst-row" data-hide-done></div>
     </div>
     <div class="bmst-card">
+      <b>🔬 Pixel-Diagnose</b>
+      <div class="bmst-hint">Klick auf der Karte auf einen Pixel, der anders aussieht als erwartet, dann hier auf „Analysieren“. Den Text kannst du kopieren und schicken.</div>
+      <div class="bmst-row"><button class="bmst-btn primary" data-diag>Analysieren</button><button class="bmst-btn" data-diag-copy>📋 Kopieren</button></div>
+      <textarea data-diag-out readonly style="width:100%;height:150px;font:11px monospace;background:#0f172a;color:#e2e8f0;border:1px solid #334155;border-radius:6px;display:none"></textarea>
+    </div>
+    <div class="bmst-card">
       <b>Farbwähler (Pipette)</b>
       <label class="bmst-row" style="cursor:pointer">
         <input type="checkbox" data-picker ${tm.getPickerPreferTemplate() ? 'checked' : ''}>
@@ -600,6 +606,18 @@ function renderDisplay(body) {
       </label>
     </div>
   `;
+  const diagOut = box.querySelector('[data-diag-out]');
+  box.querySelector('[data-diag]').onclick = async () => {
+    diagOut.style.display = 'block';
+    const p = tm.lastClickedPixel;
+    if (!p || p.length < 4) { diagOut.value = 'Erst auf der Karte einen Pixel anklicken (so dass wplace die Pixel-Info anzeigt).'; return; }
+    diagOut.value = 'Analysiere …';
+    try { diagOut.value = `Steve Marble v${GM_info?.script?.version || '?'}\n` + await tm.diagnosePixel(p); } catch (e) { diagOut.value = `Fehler: ${e.message}`; }
+  };
+  box.querySelector('[data-diag-copy]').onclick = async () => {
+    diagOut.style.display = 'block';
+    try { await navigator.clipboard.writeText(diagOut.value); } catch (_) { diagOut.select(); document.execCommand('copy'); }
+  };
   const pickerBox = box.querySelector('[data-picker]');
   pickerBox.onchange = () => tm.setPickerPreferTemplate(pickerBox.checked);
   const range = box.querySelector('input[type=range]');

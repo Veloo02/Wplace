@@ -2,6 +2,7 @@ import Template from "./Template.js";
 import { base64ToUint8, uint8ToBase64, numberToEncoded, debugLog, encodePngFast } from "./utils.js";
 import { clearFrozenTileCache } from "./tileManager.js";
 import pixelTracker from "./pixelTracker.js";
+const pixelTrackerSeason = () => pixelTracker.season || 0;
 
 /** Manages the template system.
  * This class handles all external requests for template modification, creation, and analysis.
@@ -849,6 +850,80 @@ export default class TemplateManager {
     this.recentRealTiles.delete(key);
     this.recentRealTiles.set(key, { blob, time: Date.now() });
     while (this.recentRealTiles.size > 60) this.recentRealTiles.delete(this.recentRealTiles.keys().next().value);
+  }
+
+  /** Explains what the script sees at one canvas pixel (for bug reports): templates covering it,
+   * expected and actual color, analysis status and what the error map drew in that tile.
+   * @param {number[]} p - [tileX, tileY, pixelX, pixelY]
+   * @returns {Promise<string>}
+   * @since 1.2.4 (Steve Marble) */
+  async diagnosePixel(p) {
+    const [tx, ty, px, py] = p.map(Number);
+    const pad = (n, l) => String(n).padStart(l, '0');
+    const tileKey = `${pad(tx, 4)},${pad(ty, 4)}`;
+    const lines = [];
+    const mult = this.drawMult, half = Math.floor(mult / 2);
+    lines.push(`Pixel: Tile ${tx},${ty} Px ${px},${py}`);
+    lines.push(`Error-Map: ${this.errorMapEnabled ? 'an' : 'aus'} · leer=rot: ${this.showUnpaintedAsWrong} · Templates zeichnen: ${this.templatesShouldBeDrawn} · Karte gefunden: ${!!((typeof unsafeWindow !== 'undefined' ? unsafeWindow : window)['bmmap'])}`);
+    // Actual color on the canvas
+    let actual = null;
+    try {
+      const recent = this.recentRealTiles?.get(`${tx},${ty}`);
+      let blob = recent?.blob;
+      let src = recent ? `Karten-Tile (vor ${Math.round((Date.now() - recent.time) / 1000)} s)` : '';
+      if (!blob) {
+        const res = await fetch(`https://backend.wplace.live/files/s${pixelTrackerSeason()}/tiles/${tx}/${ty}.png`, { cache: 'no-store' });
+        blob = res.ok ? await res.blob() : null;
+        src = `frisch geladen (HTTP ${res.status})`;
+      }
+      if (blob) {
+        const bmp = await createImageBitmap(blob);
+        const c = new OffscreenCanvas(bmp.width, bmp.height);
+        const cx = c.getContext('2d', { willReadFrequently: true });
+        cx.drawImage(bmp, 0, 0);
+        actual = Array.from(cx.getImageData(px, py, 1, 1).data);
+        lines.push(`Leinwand: rgba(${actual.join(',')}) · Tile ${bmp.width}x${bmp.height} · ${src}`);
+      } else {
+        lines.push(`Leinwand: kein Tile (${src})`);
+      }
+    } catch (e) { lines.push(`Leinwand: Fehler ${e.message}`); }
+    // Templates
+    const all = this.templatesArray || [];
+    lines.push(`Templates geladen: ${all.length}`);
+    for (const t of all) {
+      const enabled = this.isTemplateEnabled(`${t.sortID} ${t.authorID}`);
+      const keys = Object.keys(t.chunked || {}).filter(k => k.startsWith(tileKey));
+      let info = `- "${t.displayName}" #${t.sortID} ${enabled ? 'aktiv' : 'AUS'} · Chunks in diesem Tile: ${keys.length}`;
+      for (const k of keys) {
+        const [, , ox, oy] = k.split(',').map(Number);
+        const d = this.getTemplateBitmapData(t.chunked[k]);
+        const cols = Math.floor(d.width / mult), rows = Math.floor(d.height / mult);
+        const cx = px - ox, cy = py - oy;
+        info += `\n    Chunk ${k}: ${cols}x${rows} Pixel ab ${ox},${oy}`;
+        if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) { info += ' · Pixel liegt NICHT in diesem Chunk'; continue; }
+        const i = ((cy * mult + half) * d.width + (cx * mult + half)) * 4;
+        const tc = [d.data[i], d.data[i + 1], d.data[i + 2], d.data[i + 3]];
+        info += ` · Soll: rgba(${tc.join(',')})`;
+        if (tc[3] < 64) info += ' · Template hier durchsichtig (oder Farbe gefiltert)';
+        else if (actual) {
+          const st = actual[3] < 64 ? 'leer' : (actual[0] === tc[0] && actual[1] === tc[1] && actual[2] === tc[2] ? 'RICHTIG' : 'falsch');
+          info += ` · Status: ${st}`;
+          if (t.isColorDisabled?.([tc[0], tc[1], tc[2]])) info += ' · Farbe im Color Filter aus';
+        }
+        // Neighbourhood: does the template have color around this pixel at all?
+        let opaque = 0;
+        for (let yy = Math.max(0, cy - 5); yy < Math.min(rows, cy + 6); yy++) for (let xx = Math.max(0, cx - 5); xx < Math.min(cols, cx + 6); xx++) {
+          if (d.data[((yy * mult + half) * d.width + (xx * mult + half)) * 4 + 3] >= 64) opaque++;
+        }
+        info += ` · Template-Pixel im 11x11-Umkreis: ${opaque}/121`;
+      }
+      lines.push(info);
+    }
+    const drawn = this.errorMapDrawn?.get(tileKey);
+    lines.push(drawn ? `Error-Map in diesem Tile gezeichnet vor ${Math.round((Date.now() - drawn.time) / 1000)} s: grün ${drawn.green}, rot ${drawn.red}, leer ${drawn.redEmpty}, gefiltert ${drawn.skipped}` : 'Error-Map in diesem Tile: noch nie gezeichnet');
+    const prog = this.tileProgress?.get(tileKey);
+    lines.push(prog ? `Analyse dieses Tiles: ${prog.painted}/${prog.required} richtig, ${prog.wrong} falsch, ${prog.missing} leer (vor ${Math.round((Date.now() - prog.updatedAt) / 1000)} s)` : 'Analyse dieses Tiles: keine');
+    return lines.join('\n');
   }
 
   /** Whether the color picker should return the template color (default: yes)
