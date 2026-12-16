@@ -9,6 +9,8 @@ import TemplateManager from './templateManager.js';
 import { debugLog, canvasPosToLatLng, getDebugLoggingEnabled, saveDebugLoggingEnabled, formatGermanDateTime, formatDuration } from './utils.js';
 import pixelTracker from './pixelTracker.js';
 import { initSteveTools, createHideDoneButton, reloadMapTiles } from './steveTools.js';
+import { initPanelLayout } from './panelLayout.js';
+import { initUpdateChecker } from './updateChecker.js';
 
 // Ensure debugLog is globally available to prevent ReferenceError - set it immediately
 if (typeof window !== 'undefined') {
@@ -1340,6 +1342,8 @@ apiManager.spontaneousResponseListener(overlayMain); // Reads spontaneous fetch 
 observeBlack(); // Observes the black palette color
 observeOpacityButton(); // Observes and adds the Map button above opacity button
 initSteveTools({ templateManager, overlay: overlayMain, flyTo: (lat, lng, zoom) => flyToLatLng(lat, lng, zoom) }); // Steve Marble features
+initPanelLayout(); // Collapsible sections + panel size
+initUpdateChecker(); // Update button when a new version is published
 
 // Initialize keyboard shortcuts
 initializeKeyboardShortcuts();

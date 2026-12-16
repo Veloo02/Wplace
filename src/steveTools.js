@@ -5,6 +5,8 @@
  * @since 1.1.0 (Steve Marble)
  */
 
+import { checkForUpdate, getInstalledVersion, openUpdate } from './updateChecker.js';
+import { getPanelScale, setPanelScale, PANEL_SCALE_MIN, PANEL_SCALE_MAX } from './panelLayout.js';
 import { colorpalette, canvasPosToLatLng, formatGermanDateTime, escapeHTML } from './utils.js';
 import pixelTracker from './pixelTracker.js';
 
@@ -576,10 +578,24 @@ function renderDisplay(body) {
   const box = document.createElement('div');
   box.innerHTML = `
     <div class="bmst-card">
+      <b>Version</b>
+      <div class="bmst-row"><span>Installiert: <b>v${getInstalledVersion()}</b></span><button class="bmst-btn" data-upd-check>Nach Updates suchen</button></div>
+      <div class="bmst-hint" data-upd-out>Neue Versionen werden automatisch gesucht (beim Start und alle 30 Min.). Gibt es eine, erscheint oben im Panel ein grüner Update-Button.</div>
+    </div>
+    <div class="bmst-card">
+      <b>Panel-Größe</b>
+      <div class="bmst-hint">Größe des Steve-Marble-Panels. Einzelne Abschnitte klappst du direkt im Panel über ▾ / ▸ ein und aus.</div>
+      <div class="bmst-row">
+        <input type="range" data-scale min="${PANEL_SCALE_MIN}" max="${PANEL_SCALE_MAX}" step="5" value="${getPanelScale()}" style="flex:1">
+        <span class="bmst-pill" data-scale-val>${getPanelScale()}%</span>
+        <button class="bmst-btn" data-scale-reset>100%</button>
+      </div>
+    </div>
+    <div class="bmst-card">
       <b>Falsch platzierte Pixel im Template</b>
       <div class="bmst-hint">Pixel anderer Artworks / falscher Farbe innerhalb deines Templates abdunkeln oder ganz ausblenden.</div>
       <div class="bmst-row">
-        <input type="range" min="0" max="100" step="5" value="${op}" style="flex:1">
+        <input type="range" data-op-range min="0" max="100" step="5" value="${op}" style="flex:1">
         <span class="bmst-pill" data-val>${op}%</span>
       </div>
       <div class="bmst-row">
@@ -618,9 +634,28 @@ function renderDisplay(body) {
     diagOut.style.display = 'block';
     try { await navigator.clipboard.writeText(diagOut.value); } catch (_) { diagOut.select(); document.execCommand('copy'); }
   };
+  const updOut = box.querySelector('[data-upd-out]');
+  box.querySelector('[data-upd-check]').onclick = async () => {
+    updOut.textContent = 'Suche …';
+    try {
+      const r = await checkForUpdate();
+      if (r.update) {
+        updOut.innerHTML = `Neue Version <b>v${r.latest}</b> verfügbar. <button class="bmst-btn primary" data-upd-go>Jetzt updaten</button>`;
+        updOut.querySelector('[data-upd-go]').onclick = () => openUpdate();
+      } else {
+        updOut.textContent = `Du hast die neueste Version (v${r.installed}${r.latest ? `, online: v${r.latest}` : ''}).`;
+      }
+    } catch (e) {
+      updOut.textContent = `Prüfen fehlgeschlagen: ${e.message}`;
+    }
+  };
+  const scaleRange = box.querySelector('[data-scale]');
+  const scaleVal = box.querySelector('[data-scale-val]');
+  scaleRange.oninput = () => { scaleVal.textContent = `${setPanelScale(scaleRange.value)}%`; };
+  box.querySelector('[data-scale-reset]').onclick = () => { scaleRange.value = setPanelScale(100); scaleVal.textContent = '100%'; };
   const pickerBox = box.querySelector('[data-picker]');
   pickerBox.onchange = () => tm.setPickerPreferTemplate(pickerBox.checked);
-  const range = box.querySelector('input[type=range]');
+  const range = box.querySelector('[data-op-range]');
   const val = box.querySelector('[data-val]');
   const apply = (v) => {
     tm.setWrongPixelOpacity(v);

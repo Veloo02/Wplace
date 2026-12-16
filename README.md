@@ -23,6 +23,8 @@ Fork von [Skirk Marble](https://github.com/Seris0/Wplace-SkirkMarble) (Seris0), 
 | 7 | **Neue falsche Pixel erkennen** – 🧰 → Änderungen: jedes neu geladene Tile wird mit der vorherigen Version verglichen. Zeigt wo, wie viele, von wem (Ich / anderer Spieler, Name per 👤 nachschlagen) und wann. Der 🧰-Button bekommt einen roten Ring bei neuen Problemen. Problem-Pixel bleiben gespeichert (auch nach Neuladen), bis sie wieder richtig sind. Beim Öffnen der Seite werden alle Template-Tiles mit dem zuletzt gesehenen Stand verglichen (🌙 = passiert, während die Seite zu war). | `pixelTracker.js` |
 | 8 | **Full Charge Datum** – zusätzlich z. B. `📅 Fr. 18.12.2026 09:17 Uhr` | `apiManager.js` |
 | 9 | **Fertig-Schätzung** – Box unter „Template Progress“: Spieleranzahl 1–20 + Ziel-% + Haken „🏳️ Flagge (+10%)“ → Datum (1 Pixel / 30 s pro Spieler, ohne Limit; mit Flagge kommen 10% der gesetzten Pixel als Ladungen zurück → ×1/0,9). | `main.js` |
+| – | **Panel kompakter** – Abschnitte (Information, Template, Template Progress, Fertig-Schätzung, Status) per Klick auf die Überschrift mit ▾ / ▸ ein- und ausklappen (wird gespeichert). Beim eingeklappten „Template“ bleibt der Color-Filter-Button sichtbar. Panel-Größe 50–150 % per Regler unter 🧰 → Anzeige. | `panelLayout.js` |
+| – | **Update-Button** – prüft beim Start und alle 30 Min., ob auf GitHub (`main`) eine neuere Version liegt. Dann erscheint oben im Panel ein grüner Button „⬆️ Update auf vX installieren“ (öffnet die Tampermonkey-Update-Seite). Manuell: 🧰 → Anzeige → Version → „Nach Updates suchen“. | `updateChecker.js` |
 | – | Umbenannt zu **Steve Marble**, eigenes Pixel-Icon (`dist/assets/SteveMarble.png`), CSS wird ins Script eingebettet (kein externer `@resource` mehr). | |
 
 ### Hinweise
