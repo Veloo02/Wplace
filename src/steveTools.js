@@ -592,7 +592,16 @@ function renderDisplay(body) {
       <b>Color Filter</b>
       <div class="bmst-row" data-hide-done></div>
     </div>
+    <div class="bmst-card">
+      <b>Farbwähler (Pipette)</b>
+      <label class="bmst-row" style="cursor:pointer">
+        <input type="checkbox" data-picker ${tm.getPickerPreferTemplate() ? 'checked' : ''}>
+        <span>Template-Farbe bevorzugen (sonst Farbe auf der Leinwand)</span>
+      </label>
+    </div>
   `;
+  const pickerBox = box.querySelector('[data-picker]');
+  pickerBox.onchange = () => tm.setPickerPreferTemplate(pickerBox.checked);
   const range = box.querySelector('input[type=range]');
   const val = box.querySelector('[data-val]');
   const apply = (v) => {

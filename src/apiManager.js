@@ -191,6 +191,14 @@ export default class ApiManager {
           
           const blobUUID = data['blobID'];
           const blobData = data['blobData'];
+
+          // Color picker request: real tile with the template colors on top (native size)
+          if (data['picker']) {
+            let pickerBlob = null;
+            try { pickerBlob = await this.templateManager.buildPickerTile(blobData, tileCoordsTile); } catch (e) { console.warn('Steve Marble: picker tile failed', e); }
+            window.postMessage({ source: 'blue-marble', blobID: blobUUID, blobData: pickerBlob || blobData });
+            break;
+          }
           
           const templateBlob = await this.templateManager.drawTemplateOnTile(blobData, tileCoordsTile);
 

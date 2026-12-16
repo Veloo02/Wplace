@@ -839,6 +839,75 @@ export default class TemplateManager {
 
 
 
+  /** Whether the color picker should return the template color (default: yes)
+   * @since 1.2.0 (Steve Marble) */
+  getPickerPreferTemplate() {
+    try { return localStorage.getItem('bmPickerPreferTemplate') !== 'false'; } catch (_) { return true; }
+  }
+
+  setPickerPreferTemplate(enabled) {
+    try { localStorage.setItem('bmPickerPreferTemplate', enabled ? 'true' : 'false'); } catch (_) {}
+  }
+
+  /** Tile for wplace's color picker: the real tile (native size) where every pixel of an enabled
+   * template (and not filtered color) is replaced by the template color. Returns null if nothing
+   * would change (then the picker gets the real tile).
+   * @param {Blob} tileBlob - the real tile
+   * @param {Array<number>} tileCoords - [x, y]
+   * @returns {Promise<Blob|null>}
+   * @since 1.2.0 (Steve Marble) */
+  async buildPickerTile(tileBlob, tileCoords) {
+    if (!this.getPickerPreferTemplate() || !this.templatesShouldBeDrawn) return null;
+    const tileKey = tileCoords[0].toString().padStart(4, '0') + ',' + tileCoords[1].toString().padStart(4, '0');
+    const parts = [];
+    for (const template of (this.templatesArray || [])) {
+      if (!this.isTemplateEnabled(`${template.sortID} ${template.authorID}`)) continue;
+      for (const key of Object.keys(template.chunked || {})) {
+        if (!key.startsWith(tileKey)) continue;
+        const c = key.split(',');
+        parts.push({ template, bitmap: template.chunked[key], offX: Number(c[2]), offY: Number(c[3]) });
+      }
+    }
+    if (!parts.length) return null;
+    // Lowest priority first, so higher templates win (same order as drawing)
+    parts.sort((a, b) => a.template.sortID - b.template.sortID);
+
+    const bmp = await createImageBitmap(tileBlob);
+    const w = bmp.width, h = bmp.height;
+    const canvas = (typeof OffscreenCanvas !== 'undefined') ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bmp, 0, 0);
+    const img = ctx.getImageData(0, 0, w, h);
+    const px = img.data;
+    const mult = this.drawMult;
+    const half = Math.floor(mult / 2);
+    let changed = 0;
+    for (const { template, bitmap, offX, offY } of parts) {
+      const info = this.getTemplateBitmapData(bitmap);
+      const cols = Math.floor(info.width / mult), rows = Math.floor(info.height / mult);
+      const hasDisabled = template.getDisabledColors && template.getDisabledColors().length > 0;
+      for (let cy = 0; cy < rows; cy++) {
+        const ny = offY + cy;
+        if (ny < 0 || ny >= h) continue;
+        for (let cx = 0; cx < cols; cx++) {
+          const nx = offX + cx;
+          if (nx < 0 || nx >= w) continue;
+          const ti = ((cy * mult + half) * info.width + (cx * mult + half)) * 4;
+          if (info.data[ti + 3] < 64) continue;
+          const r = info.data[ti], g = info.data[ti + 1], b = info.data[ti + 2];
+          if (r === 222 && g === 250 && b === 206) continue; // #deface = transparent marker
+          if (hasDisabled && template.isColorDisabled([r, g, b])) continue;
+          const pi = (ny * w + nx) * 4;
+          px[pi] = r; px[pi + 1] = g; px[pi + 2] = b; px[pi + 3] = 255;
+          changed++;
+        }
+      }
+    }
+    if (!changed) return null;
+    ctx.putImageData(img, 0, 0);
+    return canvas.convertToBlob ? await canvas.convertToBlob({ type: 'image/png' }) : await new Promise(r => canvas.toBlob(r, 'image/png'));
+  }
+
   /** Everything that changes how a tile is rendered, as a short string (used in the tile cache key)
    * @returns {string}
    * @since 1.1.4 (Steve Marble)

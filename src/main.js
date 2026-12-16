@@ -130,6 +130,32 @@ inject(() => {
 
     // Check Content-Type to only process JSON
     const contentType = cloned.headers.get('content-type') || '';
+
+    // Color picker (eyedropper): wplace loads the tile with fetch(url, {}) and reads the clicked
+    // pixel. We answer with the real tile where the pixels of our templates replace the canvas
+    // pixels, so the picker returns the TEMPLATE color (= the color that has to be painted).
+    // Only this exact call shape is changed: wplace's own overlay analysis and downloads use other
+    // fetch options and keep getting the real tile.
+    const isPickerFetch = typeof args[0] === 'string' && args.length === 2 &&
+      args[1] && typeof args[1] === 'object' && Object.keys(args[1]).length === 0 &&
+      /\/tiles\/\d+\/\d+\.png/.test(args[0]) && response.ok && contentType.includes('image/');
+    if (isPickerFetch) {
+      try {
+        const blob = await cloned.blob();
+        return await new Promise((resolve) => {
+          const blobUUID = crypto.randomUUID();
+          const timer = setTimeout(() => { fetchedBlobQueue.delete(blobUUID); resolve(response); }, 3000); // fallback: real tile
+          fetchedBlobQueue.set(blobUUID, (blobProcessed) => {
+            clearTimeout(timer);
+            resolve(blobProcessed ? new Response(blobProcessed, { headers: cloned.headers, status: cloned.status, statusText: cloned.statusText }) : response);
+          });
+          window.postMessage({ source: 'blue-marble', endpoint: endpointName, blobID: blobUUID, blobData: blob, picker: true });
+        });
+      } catch (_) {
+        return response;
+      }
+    }
+
     if (contentType.includes('application/json')) {
 
 
