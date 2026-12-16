@@ -68,7 +68,13 @@ function sections() {
   const statusHeader = document.getElementById('bm-status-header');
   return [
     { key: 'info', label: 'Information', title: infoSep?.querySelector('#bm-separator-text'), body: () => [document.getElementById('bm-contain-userinfo')] },
-    { key: 'template', label: 'Template', title: tplSep?.querySelector('#bm-separator-text'), body: () => [document.getElementById('bm-contain-coords'), document.getElementById('bm-contain-buttons-template')] },
+    { key: 'template', label: 'Template', title: tplSep?.querySelector('#bm-separator-text'), body: () => {
+      // The Color Filter button stays visible: it is used all the time, the rest rarely
+      const buttons = document.getElementById('bm-contain-buttons-template');
+      const keep = document.getElementById('bm-button-color-filter');
+      const rest = buttons ? [...buttons.children].filter(c => c !== keep && !c.contains(keep)) : [];
+      return [document.getElementById('bm-contain-coords'), ...rest];
+    } },
     { key: 'progress', boxed: true, label: 'Template Progress', title: tracker?.querySelector('.tracker-title'), body: () => tracker ? [...tracker.children].slice(1) : [] },
     { key: 'eta', boxed: true, label: 'Fertig-Schätzung', title: eta?.firstElementChild, body: () => eta ? [...eta.children].slice(1) : [] },
     { key: 'status', label: 'Status', title: statusHeader, body: () => [status] },
