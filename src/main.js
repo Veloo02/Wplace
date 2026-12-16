@@ -62,7 +62,34 @@ inject(() => {
   const consoleStyle = script?.getAttribute('bm-cStyle') || ''; // Gets the console style value that was passed in. Defaults to no styling if nothing was found
   const fetchedBlobQueue = new Map(); // Blobs being processed
 
-  // window.bmmap (wplace's maplibre map) is found by the document-start trap in earlyMapTrap.js
+  // window.bmmap (wplace's maplibre map) is normally found by the document-start trap in
+  // earlyMapTrap.js. Fallback (the way older versions found it): watch Map.prototype.values for
+  // wplace's map registry. FIX: wrapped once, always returns a fresh iterator (the old code returned
+  // a consumed one, so every Map.values() on the page returned nothing), only small Maps inspected.
+  (() => {
+    if (window['bmmap']) return;
+    const originalValues = Map.prototype.values;
+    let found = false;
+    const restore = () => { if (Map.prototype.values === patchedValues) Map.prototype.values = originalValues; };
+    const patchedValues = function () {
+      if (!found && !window['bmmap'] && this.size > 0 && this.size <= 64) {
+        try {
+          for (const x of originalValues.call(this)) {
+            const maps = x && x['maps'];
+            if (!(maps instanceof Set)) continue;
+            for (const y of maps) {
+              if (y && typeof y['flyTo'] === 'function') { window['bmmap'] = y; found = true; break; }
+            }
+            if (found) break;
+          }
+        } catch (_) {}
+      }
+      if (found || window['bmmap']) restore();
+      return originalValues.call(this);
+    };
+    Map.prototype.values = patchedValues;
+    setTimeout(restore, 10 * 60e3);
+  })();
 
   window.addEventListener('message', (event) => {
     const { source, endpoint, blobID, blobData, blink } = event.data;
