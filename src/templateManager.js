@@ -671,7 +671,7 @@ export default class TemplateManager {
     context.clip();
 
     context.clearRect(0, 0, drawSize, drawSize); // Draws transparent background
-    if (displayPixels) {
+    if (displayPixels && !this.errorMapEnabled) {
       realCtx.putImageData(new ImageData(displayPixels, nativeW, nativeH), 0, 0);
       context.drawImage(realCanvas, 0, 0, drawSize, drawSize);
     } else {
@@ -679,7 +679,9 @@ export default class TemplateManager {
     }
 
     // ==================== DRAW TEMPLATES (+ CROSSHAIRS) ====================
-    for (const { tpl, status, cols, rows, tInfo } of analyses) {
+    // In error map mode the template itself is NOT drawn: only clean green/red blocks (much easier
+    // to read, especially zoomed out)
+    for (const { tpl, status, cols, rows, tInfo } of (this.errorMapEnabled ? [] : analyses)) {
       const currentTemplate = tpl.instance;
       const hasDisabledColors = !!currentTemplate && currentTemplate.getDisabledColors().length > 0;
       const hasEnhancedColors = !!currentTemplate && ((currentTemplate.enhancedColors?.size || 0) > 0 || this.enhanceWrongColors);
@@ -801,7 +803,7 @@ export default class TemplateManager {
               const gx = (baseX + cx) * mult;
               const gy = (baseY + cy) * mult;
               if (st === 1 && this.showCorrectPixels) {
-                context.fillStyle = 'rgba(0, 200, 0, 0.6)';
+                context.fillStyle = 'rgba(0, 190, 0, 0.55)';
                 context.fillRect(gx, gy, mult, mult);
                 drawn.green++;
               } else if (st === 3 && this.showWrongPixels) {

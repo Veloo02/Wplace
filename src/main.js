@@ -616,7 +616,8 @@ const templateManager = new TemplateManager(name, version, overlayMain); // Cons
 
 // Initialize error map mode from storage
 templateManager.setErrorMapMode(getErrorMapEnabled());
-templateManager.showUnpaintedAsWrong = getErrorMapIncludeMissing();
+templateManager.showUnpaintedAsWrong = true; // error map: not placed pixels are wrong too
+try { localStorage.setItem('bmErrorMapIncludeMissing', 'true'); } catch (_) {}
 const apiManager = new ApiManager(templateManager); // Constructs a new ApiManager object
 
 overlayMain.setApiManager(apiManager); // Sets the API manager
@@ -1393,28 +1394,18 @@ function observeOpacityButton() {
         // Initialize button appearance based on saved state
         styleErrorMapButton(mapButton);
 
-        // Click cycles: off -> wrong + empty (missing) -> wrong only -> off
-        // (empty template pixels are "wrong" too, so that is the first mode)
+        // Click toggles on/off. On = every template pixel that is not right is red:
+        // wrong color (from anyone) AND not placed yet. Green = correct.
         mapButton.onclick = function() {
             // A paused tile refresh freezes the old tiles, so the error map could never change: resume
             if (isTileRefreshPaused()) {
                 document.querySelector('#bm-button-pause-tiles')?.click();
             }
             import('./tileManager.js').then(tm => tm.invalidateCacheForSettingsChange?.());
-            const enabled = getErrorMapEnabled();
-            const includeMissing = getErrorMapIncludeMissing();
-            if (!enabled) {
-                setErrorMapIncludeMissing(true);
-                toggleErrorMapMode(); // -> on (wrong + empty)
-            } else if (includeMissing) {
-                setErrorMapIncludeMissing(false);
-                refreshErrorMapTiles(); // -> wrong only
-            } else {
-                setErrorMapIncludeMissing(false);
-                toggleErrorMapMode(); // -> off
-            }
+            setErrorMapIncludeMissing(true);
+            toggleErrorMapMode();
             styleErrorMapButton(this);
-            const mode = !getErrorMapEnabled() ? 'aus' : (getErrorMapIncludeMissing() ? 'an – Grün = richtig, Rot = falsch + nicht gesetzt' : 'an – Grün = richtig, Rot = nur falsch (nicht gesetzte ohne Markierung)');
+            const mode = !getErrorMapEnabled() ? 'aus' : 'an – Grün = richtig, Rot = falsch oder nicht gesetzt';
             overlayMain.handleDisplayStatus(`Error Map ${mode}`);
             // Diagnosis after the tiles were redrawn: what the analysis found in the loaded tiles
             if (getErrorMapEnabled()) {
@@ -8777,14 +8768,10 @@ function styleErrorMapButton(button) {
     button.style.background = '';
     button.style.color = '';
     button.title = 'Error Map: aus (klicken = falsche Pixel rot)';
-  } else if (getErrorMapIncludeMissing()) {
+  } else {
     button.style.background = 'linear-gradient(135deg, #10b981 0%, #10b981 50%, #ef4444 50%, #ef4444 100%)';
     button.style.color = 'white';
-    button.title = 'Error Map: falsche + nicht gesetzte Pixel rot (klicken = nur falsche)';
-  } else {
-    button.style.background = 'linear-gradient(135deg, #10b981, #059669)';
-    button.style.color = 'white';
-    button.title = 'Error Map: nur falsche Pixel rot (klicken = aus)';
+    button.title = 'Error Map an: Grün = richtig, Rot = falsch oder nicht gesetzt (klicken = aus)';
   }
 }
 
