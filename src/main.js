@@ -1456,6 +1456,7 @@ function observeOpacityButton() {
             }
             import('./tileManager.js').then(tm => tm.invalidateCacheForSettingsChange?.());
             setErrorMapIncludeMissing(true);
+            templateManager.errorMapDrawn?.clear?.(); // badge/diagnosis only count tiles drawn after this click
             toggleErrorMapMode();
             styleErrorMapButton(this);
             const mode = !getErrorMapEnabled() ? 'aus' : 'an – Grün = richtig, Rot = falsch oder nicht gesetzt';
@@ -1470,6 +1471,7 @@ function observeOpacityButton() {
         mapButtonContainer.appendChild(wrongPixelsButton);
         mapButtonContainer.appendChild(missingPixelsButton);
         mapButtonContainer.appendChild(mapButton);
+        startErrorMapBadge(mapButton);
 
         // Insert the Map button container directly into the body with fixed positioning
         document.body.appendChild(mapButtonContainer);
@@ -8785,6 +8787,32 @@ function getErrorMapIncludeMissing() {
 function setErrorMapIncludeMissing(enabled) {
   try { localStorage.setItem('bmErrorMapIncludeMissing', JSON.stringify(!!enabled)); } catch (_) {}
   templateManager.showUnpaintedAsWrong = !!enabled;
+}
+
+/** Live counter next to the error map button (only while the error map is on):
+ * what the error map drew in the tiles since it was switched on, plus the script version.
+ * @since 1.2.2 (Steve Marble) */
+function startErrorMapBadge(mapButton) {
+  if (document.getElementById('bm-errormap-badge')) return;
+  const badge = document.createElement('div');
+  badge.id = 'bm-errormap-badge';
+  badge.style.cssText = 'position:fixed;z-index:9999;padding:3px 7px;border-radius:8px;background:rgba(15,23,42,.88);color:#fff;font:600 11px/1.3 system-ui,sans-serif;pointer-events:none;white-space:nowrap;display:none';
+  document.body.appendChild(badge);
+  const update = () => {
+    if (!document.body.contains(mapButton)) { mapButton = document.querySelector('#bm-button-map-positioned') || mapButton; }
+    if (!getErrorMapEnabled() || !document.body.contains(mapButton)) { badge.style.display = 'none'; return; }
+    let green = 0, red = 0, redEmpty = 0, tiles = 0;
+    for (const d of templateManager.errorMapDrawn?.values?.() || []) {
+      tiles++; green += d.green; red += d.red; redEmpty += d.redEmpty;
+    }
+    const r = mapButton.getBoundingClientRect();
+    badge.style.left = `${Math.round(r.right + 6)}px`;
+    badge.style.top = `${Math.round(r.top + r.height / 2 - 10)}px`;
+    badge.textContent = `🟩 ${green} · 🟥 ${red + redEmpty} (${red} falsch, ${redEmpty} leer) · ${tiles} Tiles · v${version}`;
+    badge.style.display = 'block';
+  };
+  update();
+  setInterval(update, 1000);
 }
 
 /** Short summary of the analysed tiles (shown when the error map is switched on) */

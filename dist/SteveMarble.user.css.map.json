@@ -99,5 +99,6 @@
   "bm-eta-target": "bm-2A",
   "bm-eta-result": "bm-2B",
   "bm-hide-done": "bm-2E",
-  "bm-eta-box": "bm-2P"
+  "bm-eta-box": "bm-2P",
+  "bm-errormap-badge": "bm-2r"
 }
