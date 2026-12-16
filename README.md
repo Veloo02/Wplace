@@ -14,7 +14,7 @@ Fork von [Skirk Marble](https://github.com/Seris0/Wplace-SkirkMarble) (Seris0), 
 
 | # | Was | Wo |
 |---|-----|----|
-| 1 | **Color Picker gefixt** – wplace lädt beim Picken das Tile neu und liest den Pixel daraus. Das Script hat jedes Bild abgefangen und das 3×-Overlay geliefert → falsche Farben. Jetzt werden nur noch die Karten-Tiles von maplibre verändert. | `main.js` (fetch-Hook) |
+| 1 | **Color Picker gefixt** – wplace lädt beim Picken das Tile neu und liest den Pixel daraus. Das Script hat jedes Bild abgefangen und das 3×-Overlay geliefert → falsche Farben. Jetzt werden nur noch die Karten-Tiles von maplibre verändert. Neu: An Template-Pixeln liefert die Pipette die Template-Farbe (abschaltbar unter 🧰 → Anzeige). | `main.js` (fetch-Hook) |
 | 2 | **Error Map gefixt** – Buttons hingen an einer alten wplace-CSS-Klasse und wurden nie angezeigt. Jetzt eigene Leiste links unten (🧰 ❌ 🔍 🗺️). An/aus: Grün = richtig, Rot = falsch oder nicht gesetzt (das Template selbst wird dann ausgeblendet). | `main.js`, `templateManager.js` |
 | 3 | **Crosshair (Custom Size) gefixt** – lange Arme wurden überall dort weggelassen, wo schon Pixel lagen, und am Template-Rand abgeschnitten. Jetzt immer sichtbar (stoppen nur an anderen Template-Punkten). Einstellungen werden 1× pro Tile statt 1× pro Pixel gelesen (schneller). | `templateManager.js` |
 | 4 | **Color Filter: „0 Left“ ausblenden** – Button „🙈 0 Left“ neben „Sort by“ (auch in der Kompakt-Liste und unter 🧰 → Anzeige). | `steveTools.js` |
