@@ -9843,6 +9843,7 @@ function updateFinishEstimate(tracker, painted, required) {
     `;
     const savedPlayers = Math.max(1, Math.min(20, parseInt(localStorage.getItem('bmEtaPlayers') || '1', 10) || 1));
     const savedTarget = Math.max(1, Math.min(100, parseFloat(localStorage.getItem('bmEtaTarget') || '100') || 100));
+    const savedFlag = localStorage.getItem('bmEtaFlag') === 'true';
     let options = '';
     for (let i = 1; i <= 20; i++) options += `<option value="${i}" ${i === savedPlayers ? 'selected' : ''}>${i} Spieler</option>`;
     box.innerHTML = `
@@ -9852,6 +9853,9 @@ function updateFinishEstimate(tracker, painted, required) {
         <span>Ziel</span>
         <input id="bm-eta-target" type="number" min="1" max="100" step="0.1" value="${savedTarget}" style="width:62px; background:#0f172a; color:#f1f5f9; border:1px solid #475569; border-radius:6px; padding:2px 4px;">
         <span>%</span>
+        <label title="Flagge des Landes, in dem du malst, ausgerüstet: 10% der gesetzten Pixel kommen als Ladungen zurück" style="display:flex; align-items:center; gap:3px; cursor:pointer;">
+          <input id="bm-eta-flag" type="checkbox" ${savedFlag ? 'checked' : ''}> 🏳️ Flagge (+10%)
+        </label>
       </div>
       <div id="bm-eta-result" style="color:#a7f3d0; font-weight:600; line-height:1.35;"></div>
     `;
@@ -9859,6 +9863,8 @@ function updateFinishEstimate(tracker, painted, required) {
     const targetEl = box.querySelector('#bm-eta-target');
     playersEl.addEventListener('change', () => { localStorage.setItem('bmEtaPlayers', playersEl.value); updateMiniTracker(); });
     targetEl.addEventListener('change', () => { localStorage.setItem('bmEtaTarget', targetEl.value); updateMiniTracker(); });
+    const flagEl = box.querySelector('#bm-eta-flag');
+    flagEl.addEventListener('change', () => { localStorage.setItem('bmEtaFlag', String(flagEl.checked)); updateMiniTracker(); });
     // Stop wplace hotkeys while typing
     targetEl.addEventListener('keydown', (e) => e.stopPropagation());
   }
@@ -9881,11 +9887,15 @@ function updateFinishEstimate(tracker, painted, required) {
     resultEl.innerHTML = `✅ ${target}% erreicht!`;
     return;
   }
-  const ms = needed * cooldownMs / players;
-  const perDay = Math.round(86400000 / cooldownMs * players);
+  // Flag bonus: 10% of every placed pixel comes back as a charge, and the refunded charges
+  // are refunded again when spent, so each pixel effectively costs 0.9 charges (rate x 1/0.9)
+  const flag = !!box.querySelector('#bm-eta-flag')?.checked;
+  const rateFactor = flag ? 1 / 0.9 : 1;
+  const ms = needed * cooldownMs / players / rateFactor;
+  const perDay = Math.round(86400000 / cooldownMs * players * rateFactor);
   resultEl.innerHTML = `
     ${formatGermanDateTime(new Date(Date.now() + ms))}<br>
-    <span style="color:#94a3b8; font-weight:500;">noch ${needed.toLocaleString()} px · ${formatDuration(ms)} · ${perDay.toLocaleString()} px/Tag (1 px / ${Math.round(cooldownMs / 1000)}s pro Spieler)</span>
+    <span style="color:#94a3b8; font-weight:500;">noch ${needed.toLocaleString()} px · ${formatDuration(ms)} · ${perDay.toLocaleString()} px/Tag (1 px / ${Math.round(cooldownMs / 1000)}s pro Spieler${flag ? ' + 10% Flaggen-Bonus' : ''})</span>
   `;
 }
 

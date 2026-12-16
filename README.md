@@ -22,7 +22,7 @@ Fork von [Skirk Marble](https://github.com/Seris0/Wplace-SkirkMarble) (Seris0), 
 | 6 | **Falsche Pixel ausblenden** – 🧰 → Anzeige: Pixel mit falscher Farbe innerhalb des Templates abdunkeln (Slider) oder ganz ausblenden. | `templateManager.js` |
 | 7 | **Neue falsche Pixel erkennen** – 🧰 → Änderungen: jedes neu geladene Tile wird mit der vorherigen Version verglichen. Zeigt wo, wie viele, von wem (Ich / anderer Spieler, Name per 👤 nachschlagen) und wann. Der 🧰-Button bekommt einen roten Ring bei neuen Problemen. Problem-Pixel bleiben gespeichert (auch nach Neuladen), bis sie wieder richtig sind. Beim Öffnen der Seite werden alle Template-Tiles mit dem zuletzt gesehenen Stand verglichen (🌙 = passiert, während die Seite zu war). | `pixelTracker.js` |
 | 8 | **Full Charge Datum** – zusätzlich z. B. `📅 Fr. 18.12.2026 09:17 Uhr` | `apiManager.js` |
-| 9 | **Fertig-Schätzung** – Box unter „Template Progress“: Spieleranzahl 1–20 + Ziel-% → Datum (1 Pixel / 30 s pro Spieler, ohne Limit). | `main.js` |
+| 9 | **Fertig-Schätzung** – Box unter „Template Progress“: Spieleranzahl 1–20 + Ziel-% + Haken „🏳️ Flagge (+10%)“ → Datum (1 Pixel / 30 s pro Spieler, ohne Limit; mit Flagge kommen 10% der gesetzten Pixel als Ladungen zurück → ×1/0,9). | `main.js` |
 | – | Umbenannt zu **Steve Marble**, eigenes Pixel-Icon (`dist/assets/SteveMarble.png`), CSS wird ins Script eingebettet (kein externer `@resource` mehr). | |
 
 ### Hinweise
