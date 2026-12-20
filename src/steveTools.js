@@ -177,21 +177,23 @@ async function scanTemplates() {
       } // 404 = nothing painted in this tile yet -> everything missing
 
       for (const { bitmap, offX, offY, name } of chunks) {
-        const info = tm.getTemplateBitmapData(bitmap);
-        const cols = Math.floor(info.width / mult), rows = Math.floor(info.height / mult);
+        const { cols, rows, rgb } = tm.getTemplateCells(bitmap);
+        let lastV = -3, e = null;
         for (let cy = 0; cy < rows; cy++) {
           const ny = offY + cy;
           if (ny >= realH) break;
           for (let cx = 0; cx < cols; cx++) {
             const nx = offX + cx;
             if (nx >= realW) break;
-            const ti = ((cy * mult + half) * info.width + (cx * mult + half)) * 4;
-            if (info.data[ti + 3] < 64) continue;
-            const r = info.data[ti], g = info.data[ti + 1], b = info.data[ti + 2];
-            if (r === 222 && g === 250 && b === 206) continue; // #deface
-            const colorKey = `${r},${g},${b}`;
-            let e = result.get(colorKey);
-            if (!e) { e = { colorKey, name: colorNameOf(colorKey), missing: 0, wrong: 0, required: 0, pixels: [], truncated: false }; result.set(colorKey, e); }
+            const v = rgb[cy * cols + cx];
+            if (v < 0) continue; // transparent / #deface
+            const r = v & 255, g = (v >> 8) & 255, b = (v >> 16) & 255;
+            if (v !== lastV) {
+              const colorKey = `${r},${g},${b}`;
+              e = result.get(colorKey);
+              if (!e) { e = { colorKey, name: colorNameOf(colorKey), missing: 0, wrong: 0, required: 0, pixels: [], truncated: false }; result.set(colorKey, e); }
+              lastV = v;
+            }
             e.required++;
             const pi = (ny * realW + nx) * 4;
             if (prev && prev.data[pi >> 2] !== real32[pi >> 2]) {

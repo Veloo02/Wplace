@@ -4,6 +4,18 @@ import { clearFrozenTileCache } from "./tileManager.js";
 import pixelTracker from "./pixelTracker.js";
 const pixelTrackerSeason = () => pixelTracker.season || 0;
 
+/** Turns a Set of "r,g,b" strings into a Set of packed numbers (r | g<<8 | b<<16)
+ * @since 1.3.3 (Steve Marble) */
+function packedColorSet(set) {
+  const out = new Set();
+  if (!set) return out;
+  for (const k of set) {
+    const [r, g, b] = String(k).split(',').map(Number);
+    out.add(r | (g << 8) | (b << 16));
+  }
+  return out;
+}
+
 /** Manages the template system.
  * This class handles all external requests for template modification, creation, and analysis.
  * It serves as the central coordinator between template instances and the user interface.
@@ -544,6 +556,10 @@ export default class TemplateManager {
       debugLog(`[Smart Detection] No templates displayed`);
     }
     
+    // Tiles without a template are handed back untouched. They used to be upscaled to 3x as well,
+    // which costs 9x the memory, PNG encoding and GPU upload of a normal tile for nothing.
+    if (templatesToDraw.length === 0) return tileBlob;
+
     // ==================== DECODE THE REAL TILE ONCE ====================
     // All analysis (progress, crosshair, wrong pixels, change tracking, error map) uses the
     // real tile at its native resolution (1 px = 1 pixel), not our 3x scaled overlay.
@@ -555,7 +571,7 @@ export default class TemplateManager {
     realCtx.drawImage(tileBitmap, 0, 0);
     const realImageData = realCtx.getImageData(0, 0, nativeW, nativeH);
     const realPixels = realImageData.data; // NEVER modified (analysis source)
-    const real32 = new Uint32Array(realPixels.buffer);
+    const real32 = new Uint32Array(realPixels.buffer); // little endian: r | g<<8 | b<<16 | a<<24
 
     const tileXNum = parseInt(tileCoords.split(',')[0]);
     const tileYNum = parseInt(tileCoords.split(',')[1]);
@@ -572,56 +588,60 @@ export default class TemplateManager {
 
     // Change tracking baseline: previous version of this tile (this session, or the state stored
     // the last time the page was open -> finds changes made while you were offline)
-    const prevState = templatesToDraw.length > 0 ? await pixelTracker.beginTile(tileKeyNum, real32, nativeW, tileBlob) : null;
+    const prevState = await pixelTracker.beginTile(tileKeyNum, real32, nativeW, tileBlob);
     const prevSnapshot = prevState?.data || null;
 
     // ==================== ANALYSE EVERY TEMPLATE PIXEL ====================
-    // status per template center pixel: 0 = n/a, 1 = correct, 2 = missing, 3 = wrong
+    // status per template pixel: 0 = n/a, 1 = correct, 2 = missing, 3 = wrong
+    // Colors are compared as numbers (r | g<<8 | b<<16); building a "r,g,b" string for every
+    // pixel was the most expensive part of this function.
     const MAX_LIST = 500; // max stored coordinates per color per tile (for "Find pixels")
-    const colorBreakdown = {};
+    const byColor = new Map(); // packed rgb -> breakdown
     let paintedCount = 0, wrongCount = 0, requiredCount = 0;
     const analyses = [];
     let displayPixels = null; // copy of the tile with wrong pixels dimmed (only if needed)
 
     for (const tpl of templatesToDraw) {
-      const tInfo = this.getTemplateBitmapData(tpl.bitmap);
-      const tW = tInfo.width, tH = tInfo.height, tData = tInfo.data;
+      const cells = this.getTemplateCells(tpl.bitmap);
+      const { cols, rows, rgb } = cells;
       const offX = Number(tpl.pixelCoords[0]);
       const offY = Number(tpl.pixelCoords[1]);
-      const cols = Math.floor(tW / mult), rows = Math.floor(tH / mult);
       const status = new Uint8Array(cols * rows);
       const instance = tpl.instance;
+      let lastV = -3, cb = null;
 
       for (let cy = 0; cy < rows; cy++) {
         const ny = offY + cy;
         if (ny < 0 || ny >= nativeH) continue;
+        const rowBase = cy * cols;
+        const realRow = ny * nativeW;
         for (let cx = 0; cx < cols; cx++) {
+          const v = rgb[rowBase + cx];
+          if (v < 0) continue; // transparent or #deface
           const nx = offX + cx;
           if (nx < 0 || nx >= nativeW) continue;
-          const tIdx = ((cy * mult + half) * tW + (cx * mult + half)) * 4;
-          const ta = tData[tIdx + 3];
-          if (ta < 64) continue; // transparent / #deface (alpha 32)
-          const tr = tData[tIdx], tg = tData[tIdx + 1], tb = tData[tIdx + 2];
-          if (tr === 222 && tg === 250 && tb === 206) continue; // #deface
 
-          const colorKey = `${tr},${tg},${tb}`;
-          let cb = colorBreakdown[colorKey];
-          if (!cb) {
-            cb = colorBreakdown[colorKey] = { painted: 0, required: 0, wrong: 0, missing: 0, firstWrongPixel: null, firstMissingPixel: null, missingPixels: [], wrongPixels: [] };
+          if (v !== lastV) {
+            cb = byColor.get(v);
+            if (!cb) {
+              cb = { painted: 0, required: 0, wrong: 0, missing: 0, firstWrongPixel: null, firstMissingPixel: null, missingPixels: [], wrongPixels: [] };
+              byColor.set(v, cb);
+            }
+            lastV = v;
           }
           cb.required++;
           requiredCount++;
 
-          const pIdx = ny * nativeW + nx;
-          const p4 = pIdx * 4;
-          const pa = realPixels[p4 + 3];
+          const pIdx = realRow + nx;
+          const pv = real32[pIdx];
+          const pa = pv >>> 24;
           let st;
           if (pa < 64) {
             st = 2;
             cb.missing++;
             if (!cb.firstMissingPixel) cb.firstMissingPixel = [nx, ny];
             if (cb.missingPixels.length < MAX_LIST) cb.missingPixels.push([nx, ny]);
-          } else if (realPixels[p4] === tr && realPixels[p4 + 1] === tg && realPixels[p4 + 2] === tb) {
+          } else if ((pv & 0xFFFFFF) === v) {
             st = 1;
             paintedCount++;
             cb.painted++;
@@ -634,138 +654,79 @@ export default class TemplateManager {
             // Feature: dim / hide wrong placed pixels inside the template
             if (wrongOpacity < 1) {
               if (!displayPixels) displayPixels = new Uint8ClampedArray(realPixels);
-              displayPixels[p4 + 3] = Math.round(pa * wrongOpacity);
+              displayPixels[pIdx * 4 + 3] = Math.round(pa * wrongOpacity);
             }
           }
-          status[cy * cols + cx] = st;
+          status[rowBase + cx] = st;
 
           // Feature: track changes since the last download of this tile
-          if (prevSnapshot && prevSnapshot[pIdx] !== real32[pIdx]) {
+          if (prevSnapshot && prevSnapshot[pIdx] !== pv) {
             pixelTracker.addChange({
               tileX: tileXNum, tileY: tileYNum, px: nx, py: ny,
-              expected: [tr, tg, tb],
-              prevRGBA: prevSnapshot[pIdx], curRGBA: real32[pIdx],
+              expected: [v & 255, (v >> 8) & 255, (v >> 16) & 255],
+              prevRGBA: prevSnapshot[pIdx], curRGBA: pv,
               templateName: instance?.displayName,
               since: prevState.time, offline: prevState.offline
             });
           }
         }
       }
-      analyses.push({ tpl, status, cols, rows, tInfo });
+      analyses.push({ tpl, status, cells });
     }
-    if (templatesToDraw.length > 0) {
-      pixelTracker.resolveTile(tileXNum, tileYNum, real32, nativeW);
-      pixelTracker.emit();
-    }
+    pixelTracker.resolveTile(tileXNum, tileYNum, real32, nativeW);
+    pixelTracker.emit();
+
+    // The rest of the script expects the breakdown keyed by "r,g,b"
+    const colorBreakdown = {};
+    for (const [v, cb] of byColor) colorBreakdown[`${v & 255},${(v >> 8) & 255},${(v >> 16) & 255}`] = cb;
 
     // ==================== DRAW THE (OPTIONALLY DIMMED) TILE ====================
     const canvas = document.createElement('canvas');
     canvas.width = drawSize;
     canvas.height = drawSize;
     const context = canvas.getContext('2d');
-
     context.imageSmoothingEnabled = false; // Nearest neighbor
 
-    // Tells the canvas to ignore anything outside of this area
-    context.beginPath();
-    context.rect(0, 0, drawSize, drawSize);
-    context.clip();
-
-    context.clearRect(0, 0, drawSize, drawSize); // Draws transparent background
     if (displayPixels && !this.errorMapEnabled) {
       realCtx.putImageData(new ImageData(displayPixels, nativeW, nativeH), 0, 0);
       context.drawImage(realCanvas, 0, 0, drawSize, drawSize);
     } else {
       context.drawImage(tileBitmap, 0, 0, drawSize, drawSize);
     }
+    tileBitmap.close?.();
 
     // ==================== DRAW TEMPLATES (+ CROSSHAIRS) ====================
     // In error map mode the template itself is NOT drawn: only clean green/red blocks (much easier
     // to read, especially zoomed out)
-    for (const { tpl, status, cols, rows, tInfo } of (this.errorMapEnabled ? [] : analyses)) {
+    for (const { tpl, status, cells } of (this.errorMapEnabled ? [] : analyses)) {
       const currentTemplate = tpl.instance;
-      const hasDisabledColors = !!currentTemplate && currentTemplate.getDisabledColors().length > 0;
-      const hasEnhancedColors = !!currentTemplate && ((currentTemplate.enhancedColors?.size || 0) > 0 || this.enhanceWrongColors);
+      const disabledSet = currentTemplate ? packedColorSet(currentTemplate.disabledColors) : null;
+      const enhancedSet = currentTemplate ? packedColorSet(currentTemplate.enhancedColors) : null;
+      const hasDisabledColors = !!disabledSet && disabledSet.size > 0;
+      const hasEnhancedColors = (!!enhancedSet && enhancedSet.size > 0) || !!this.enhanceWrongColors;
       const drawX = Number(tpl.pixelCoords[0]) * mult;
       const drawY = Number(tpl.pixelCoords[1]) * mult;
 
-      if (!hasEnhancedColors && !hasDisabledColors) {
-        context.drawImage(tpl.bitmap, drawX, drawY); // Fast path
-        continue;
-      }
+      // Template without the filtered colors (prepared once per filter setting, not per tile)
+      const source = hasDisabledColors ? this.getFilteredTemplateCanvas(tpl.bitmap, cells, disabledSet) : tpl.bitmap;
+      context.drawImage(source, drawX, drawY);
+      if (!hasEnhancedColors) continue;
 
-      const width = tInfo.width, height = tInfo.height;
-      const originalData = tInfo.data; // read-only template pixels
-      // Output layer with a margin of the crosshair radius on every side, so the arms of pixels at the
-      // template border are not cut off by the template bitmap bounds
-      const pad = hasEnhancedColors ? crosshairRadius : 0;
-      const outW = width + pad * 2, outH = height + pad * 2;
-      const data = new Uint8ClampedArray(outW * outH * 4); // what we draw
-      for (let y = 0; y < height; y++) {
-        data.set(originalData.subarray(y * width * 4, (y + 1) * width * 4), ((y + pad) * outW + pad) * 4);
+      // Crosshairs only where something still has to be done:
+      //  - missing pixel of an enhanced color
+      //  - wrong pixel of an enhanced color, or any wrong pixel when "Enhance Wrong Colors" is on
+      const { cols, rows, rgb } = cells;
+      const targets = [];
+      for (let i = 0, n = cols * rows; i < n; i++) {
+        const st = status[i];
+        if (st < 2) continue;
+        const v = rgb[i];
+        if (hasDisabledColors && disabledSet.has(v)) continue;
+        const enhanced = !!enhancedSet && enhancedSet.has(v);
+        if ((st === 2 && enhanced) || (st === 3 && (enhanced || this.enhanceWrongColors))) targets.push(i);
       }
-
-      // Pass 1: hide disabled colors, collect pixels that need a crosshair
-      const targets = []; // indexes (cy*cols+cx)
-      for (let cy = 0; cy < rows; cy++) {
-        for (let cx = 0; cx < cols; cx++) {
-          const i = ((cy * mult + half) * width + (cx * mult + half)) * 4;
-          if (originalData[i + 3] === 0) continue;
-          const rgb = [originalData[i], originalData[i + 1], originalData[i + 2]];
-          if (hasDisabledColors && currentTemplate.isColorDisabled(rgb)) {
-            data[(((cy * mult + half) + pad) * outW + (cx * mult + half) + pad) * 4 + 3] = 0;
-            continue;
-          }
-          if (!hasEnhancedColors) continue;
-          const st = status[cy * cols + cx];
-          // Crosshair only where something still has to be done:
-          //  - missing pixel of an enhanced color
-          //  - wrong pixel of an enhanced color, or any wrong pixel when "Enhance Wrong Colors" is on
-          const enhanced = currentTemplate.isColorEnhanced(rgb);
-          if ((st === 2 && enhanced) || (st === 3 && (enhanced || this.enhanceWrongColors))) {
-            targets.push(cy * cols + cx);
-          }
-        }
-      }
-
-      if (targets.length > 0 && targets.length <= 700000) {
-        const put = (x, y, r, g, b, a) => {
-          // x/y in template coordinates; may be outside the template by up to `pad`
-          if (x < -pad || y < -pad || x >= width + pad || y >= height + pad) return;
-          // Never paint over the colored center dot of another template pixel
-          if (x >= 0 && y >= 0 && x < width && y < height && (x % mult) === half && (y % mult) === half && originalData[(y * width + x) * 4 + 3] !== 0) return;
-          const o = ((y + pad) * outW + (x + pad)) * 4;
-          data[o] = r; data[o + 1] = g; data[o + 2] = b; data[o + 3] = a;
-        };
-        const [cr, cg, cbl] = crosshairColor.rgb;
-        const ca = crosshairColor.alpha;
-        for (const t of targets) {
-          const px = (t % cols) * mult + half;
-          const py = Math.floor(t / cols) * mult + half;
-          // Base crosshair inside the pixel's own 3x3 block, extended arms when "enhanced size" is on.
-          // FIX: the arms used to be skipped wherever the canvas was already painted, so a big
-          // crosshair only showed up on empty map areas. Arms are now drawn regardless of what
-          // is painted underneath; they only stop at other template dots.
-          for (let d = 1; d <= crosshairRadius; d++) {
-            put(px, py - d, cr, cg, cbl, ca);
-            put(px, py + d, cr, cg, cbl, ca);
-            put(px - d, py, cr, cg, cbl, ca);
-            put(px + d, py, cr, cg, cbl, ca);
-          }
-          if (borderEnabled) {
-            put(px + 1, py + 1, 0, 100, 255, 200);
-            put(px - 1, py + 1, 0, 100, 255, 200);
-            put(px + 1, py - 1, 0, 100, 255, 200);
-            put(px - 1, py - 1, 0, 100, 255, 200);
-          }
-        }
-      }
-
-      const tempCanvas = document.createElement('canvas');
-      tempCanvas.width = outW;
-      tempCanvas.height = outH;
-      tempCanvas.getContext('2d').putImageData(new ImageData(data, outW, outH), 0, 0);
-      context.drawImage(tempCanvas, drawX - pad, drawY - pad);
+      if (targets.length === 0 || targets.length > 700000) continue;
+      this.drawCrosshairs(context, cells, targets, drawX, drawY, crosshairRadius, crosshairColor, borderEnabled);
     }
 
     // ==================== STORE PROGRESS ====================
@@ -784,40 +745,43 @@ export default class TemplateManager {
     }
 
     // ==================== ERROR MAP MODE ====================
-    // Green = correct, red = wrong (optionally: red dot = still missing). Uses the analysis above.
+    // Green = correct, red = wrong or still empty. Uses the analysis above. Drawn as one
+    // native size layer that is scaled up once (one fillRect per pixel was very slow).
     if (this.errorMapEnabled && analyses.length > 0) {
       const drawn = { green: 0, red: 0, redEmpty: 0, skipped: 0, time: Date.now() };
       try {
-        context.globalCompositeOperation = 'source-over';
-        for (const { tpl, status, cols, rows, tInfo } of analyses) {
-          const inst = tpl.instance;
+        const GREEN = (0 | (190 << 8) | (0 << 16) | (140 << 24)) >>> 0; // rgba(0, 190, 0, 0.55)
+        const RED = (255 | (0 << 8) | (0 << 16) | (204 << 24)) >>> 0;   // rgba(255, 0, 0, 0.8)
+        const layer = new Uint32Array(nativeW * nativeH);
+        for (const { tpl, status, cells } of analyses) {
+          const { cols, rows } = cells;
           const baseX = Number(tpl.pixelCoords[0]);
           const baseY = Number(tpl.pixelCoords[1]);
           for (let cy = 0; cy < rows; cy++) {
+            const gy = baseY + cy;
+            if (gy < 0 || gy >= nativeH) continue;
             for (let cx = 0; cx < cols; cx++) {
               const st = status[cy * cols + cx];
               if (st === 0) continue;
               // The Color Filter is ignored here on purpose: the error map always checks the WHOLE
               // template (filtered colors are only hidden in the normal template view)
-              const gx = (baseX + cx) * mult;
-              const gy = (baseY + cy) * mult;
+              const gx = baseX + cx;
+              if (gx < 0 || gx >= nativeW) continue;
               if (st === 1 && this.showCorrectPixels) {
-                context.fillStyle = 'rgba(0, 190, 0, 0.55)';
-                context.fillRect(gx, gy, mult, mult);
+                layer[gy * nativeW + gx] = GREEN;
                 drawn.green++;
               } else if (st === 3 && this.showWrongPixels) {
-                context.fillStyle = 'rgba(255, 0, 0, 0.8)';
-                context.fillRect(gx, gy, mult, mult);
+                layer[gy * nativeW + gx] = RED;
                 drawn.red++;
               } else if (st === 2 && this.showUnpaintedAsWrong) {
-                // Option "falsch + leer": empty template pixels are marked red as well
-                context.fillStyle = 'rgba(255, 0, 0, 0.8)';
-                context.fillRect(gx, gy, mult, mult);
+                layer[gy * nativeW + gx] = RED;
                 drawn.redEmpty++;
               }
             }
           }
         }
+        realCtx.putImageData(new ImageData(new Uint8ClampedArray(layer.buffer), nativeW, nativeH), 0, 0);
+        context.drawImage(realCanvas, 0, 0, drawSize, drawSize);
       } catch (error) {
         console.warn('Failed to render error map overlay:', error);
       }
@@ -894,13 +858,13 @@ export default class TemplateManager {
       let info = `- "${t.displayName}" #${t.sortID} ${enabled ? 'aktiv' : 'AUS'} · Chunks in diesem Tile: ${keys.length}`;
       for (const k of keys) {
         const [, , ox, oy] = k.split(',').map(Number);
-        const d = this.getTemplateBitmapData(t.chunked[k]);
-        const cols = Math.floor(d.width / mult), rows = Math.floor(d.height / mult);
+        const d = this.getTemplateCells(t.chunked[k]);
+        const cols = d.cols, rows = d.rows;
         const cx = px - ox, cy = py - oy;
         info += `\n    Chunk ${k}: ${cols}x${rows} Pixel ab ${ox},${oy}`;
         if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) { info += ' · Pixel liegt NICHT in diesem Chunk'; continue; }
-        const i = ((cy * mult + half) * d.width + (cx * mult + half)) * 4;
-        const tc = [d.data[i], d.data[i + 1], d.data[i + 2], d.data[i + 3]];
+        const v = d.rgb[cy * cols + cx];
+        const tc = v >= 0 ? [v & 255, (v >> 8) & 255, (v >> 16) & 255, 255] : [0, 0, 0, v === -2 ? 32 : 0];
         info += ` · Soll: rgba(${tc.join(',')})`;
         if (tc[3] < 64) info += ' · Template hier durchsichtig (oder Farbe gefiltert)';
         else if (actual) {
@@ -911,7 +875,7 @@ export default class TemplateManager {
         // Neighbourhood: does the template have color around this pixel at all?
         let opaque = 0;
         for (let yy = Math.max(0, cy - 5); yy < Math.min(rows, cy + 6); yy++) for (let xx = Math.max(0, cx - 5); xx < Math.min(cols, cx + 6); xx++) {
-          if (d.data[((yy * mult + half) * d.width + (xx * mult + half)) * 4 + 3] >= 64) opaque++;
+          if (d.rgb[yy * cols + xx] >= 0) opaque++;
         }
         info += ` · Template-Pixel im 11x11-Umkreis: ${opaque}/121`;
       }
@@ -976,26 +940,24 @@ export default class TemplateManager {
     const half = Math.floor(mult / 2);
     let changed = 0;
     for (const { template, bitmap, offX, offY } of parts) {
-      const info = this.getTemplateBitmapData(bitmap);
-      const cols = Math.floor(info.width / mult), rows = Math.floor(info.height / mult);
-      const hasDisabled = template.getDisabledColors && template.getDisabledColors().length > 0;
+      const { cols, rows, rgb } = this.getTemplateCells(bitmap);
+      const disabledSet = packedColorSet(template.disabledColors);
       for (let cy = 0; cy < rows; cy++) {
         const ny = offY + cy;
         if (ny < 0 || ny >= h) continue;
         for (let cx = 0; cx < cols; cx++) {
           const nx = offX + cx;
           if (nx < 0 || nx >= w) continue;
-          const ti = ((cy * mult + half) * info.width + (cx * mult + half)) * 4;
-          if (info.data[ti + 3] < 64) continue;
-          const r = info.data[ti], g = info.data[ti + 1], b = info.data[ti + 2];
-          if (r === 222 && g === 250 && b === 206) continue; // #deface = transparent marker
-          if (hasDisabled && template.isColorDisabled([r, g, b])) continue;
+          const v = rgb[cy * cols + cx];
+          if (v < 0) continue; // transparent / #deface
+          if (disabledSet.size && disabledSet.has(v)) continue;
           const pi = (ny * w + nx) * 4;
-          px[pi] = r; px[pi + 1] = g; px[pi + 2] = b; px[pi + 3] = 255;
+          px[pi] = v & 255; px[pi + 1] = (v >> 8) & 255; px[pi + 2] = (v >> 16) & 255; px[pi + 3] = 255;
           changed++;
         }
       }
     }
+
     // Uncompressed PNG: canvas.convertToBlob (compressed) took ~1 s per tile
     const result = changed ? encodePngFast(px, w, h) : null;
     this.pickerCache.set(cacheKey, result);
@@ -1028,6 +990,141 @@ export default class TemplateManager {
     let h = 0x811c9dc5;
     for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
     return (h >>> 0).toString(36);
+  }
+
+    /** The template colors of a chunk at native size (one entry per template pixel), read once.
+   * Values: r | g<<8 | b<<16, -1 = transparent, -2 = #deface / half transparent marker.
+   * Replaces keeping the whole 3x bitmap as RGBA in memory (36 MB per 1000x1000 chunk).
+   * @param {ImageBitmap} bitmap - 3x template chunk
+   * @returns {{cols: number, rows: number, rgb: Int32Array}}
+   * @since 1.3.3 (Steve Marble)
+   */
+  getTemplateCells(bitmap) {
+    if (!this._cellCache) this._cellCache = new WeakMap();
+    let cells = this._cellCache.get(bitmap);
+    if (cells) return cells;
+    const mult = this.drawMult;
+    const half = Math.floor(mult / 2);
+    const w = bitmap.width, h = bitmap.height;
+    const c = (typeof OffscreenCanvas !== 'undefined') ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(bitmap, 0, 0);
+    const data = ctx.getImageData(0, 0, w, h).data;
+    const cols = Math.floor(w / mult), rows = Math.floor(h / mult);
+    const rgb = new Int32Array(cols * rows);
+    for (let cy = 0; cy < rows; cy++) {
+      for (let cx = 0; cx < cols; cx++) {
+        const i = ((cy * mult + half) * w + (cx * mult + half)) * 4;
+        const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+        let v;
+        if (a === 0) v = -1;
+        else if (a < 64 || (r === 222 && g === 250 && b === 206)) v = -2;
+        else v = r | (g << 8) | (b << 16);
+        rgb[cy * cols + cx] = v;
+      }
+    }
+    cells = { cols, rows, rgb };
+    this._cellCache.set(bitmap, cells);
+    return cells;
+  }
+
+  /** A template chunk without the colors switched off in the Color Filter. Prepared once per
+   * filter setting (it used to be rebuilt from a 36 MB copy for every tile download).
+   * @since 1.3.3 (Steve Marble)
+   */
+  getFilteredTemplateCanvas(bitmap, cells, disabledSet) {
+    if (!this._filteredCache) this._filteredCache = new WeakMap();
+    const sig = [...disabledSet].sort((a, b) => a - b).join(',');
+    const hit = this._filteredCache.get(bitmap);
+    if (hit && hit.sig === sig) return hit.image;
+    const mult = this.drawMult;
+    const half = Math.floor(mult / 2);
+    const w = bitmap.width, h = bitmap.height;
+    const offscreen = typeof OffscreenCanvas !== 'undefined';
+    const c = offscreen ? new OffscreenCanvas(w, h) : Object.assign(document.createElement('canvas'), { width: w, height: h });
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(bitmap, 0, 0);
+    const img = ctx.getImageData(0, 0, w, h);
+    const data = img.data;
+    const { cols, rows, rgb } = cells;
+    for (let cy = 0; cy < rows; cy++) {
+      for (let cx = 0; cx < cols; cx++) {
+        if (disabledSet.has(rgb[cy * cols + cx])) data[((cy * mult + half) * w + (cx * mult + half)) * 4 + 3] = 0;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const image = (offscreen && c.transferToImageBitmap) ? c.transferToImageBitmap() : c;
+    hit?.image?.close?.();
+    this._filteredCache.set(bitmap, { sig, image });
+    return image;
+  }
+
+  /** Draws the crosshairs of one template chunk. Uses one reused buffer and only the area that
+   * holds crosshairs (it used to allocate a full 36 MB copy of the template for every tile).
+   * @since 1.3.3 (Steve Marble)
+   */
+  drawCrosshairs(context, cells, targets, drawX, drawY, radius, crosshairColor, borderEnabled) {
+    const mult = this.drawMult;
+    const half = Math.floor(mult / 2);
+    const { cols, rows, rgb } = cells;
+    const width = cols * mult, height = rows * mult;
+    const pad = Math.max(1, radius);
+
+    // Bounding box of all crosshairs (template coordinates, may reach `pad` outside the template)
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const t of targets) {
+      const x = (t % cols) * mult + half, y = ((t / cols) | 0) * mult + half;
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+    }
+    const x0 = Math.max(-pad, minX - pad), y0 = Math.max(-pad, minY - pad);
+    const x1 = Math.min(width + pad, maxX + pad + 1), y1 = Math.min(height + pad, maxY + pad + 1);
+    const bw = x1 - x0, bh = y1 - y0;
+    if (bw <= 0 || bh <= 0) return;
+
+    if (!this._crossBuf || this._crossBuf.length < bw * bh) this._crossBuf = new Uint32Array(bw * bh);
+    const buf = this._crossBuf;
+    const [cr, cg, cbl] = crosshairColor.rgb;
+    const ca = Math.max(0, Math.min(255, Math.round(crosshairColor.alpha)));
+    const COLOR = (cr | (cg << 8) | (cbl << 16) | (ca << 24)) >>> 0;
+    const BORDER = (0 | (100 << 8) | (255 << 16) | (200 << 24)) >>> 0;
+    const put = (x, y, c) => {
+      if (x < x0 || y < y0 || x >= x1 || y >= y1) return;
+      // Never paint over the center dot of another template pixel
+      if (x >= 0 && y >= 0 && x < width && y < height && (x % mult) === half && (y % mult) === half &&
+          rgb[((y / mult) | 0) * cols + ((x / mult) | 0)] !== -1) return;
+      buf[(y - y0) * bw + (x - x0)] = c;
+    };
+    for (const t of targets) {
+      const px = (t % cols) * mult + half;
+      const py = ((t / cols) | 0) * mult + half;
+      // Arms are drawn regardless of what is painted underneath; they only stop at template dots
+      for (let d = 1; d <= radius; d++) {
+        put(px, py - d, COLOR);
+        put(px, py + d, COLOR);
+        put(px - d, py, COLOR);
+        put(px + d, py, COLOR);
+      }
+      if (borderEnabled) {
+        put(px + 1, py + 1, BORDER);
+        put(px - 1, py + 1, BORDER);
+        put(px + 1, py - 1, BORDER);
+        put(px - 1, py - 1, BORDER);
+      }
+    }
+
+    if (!this._crossLayer) this._crossLayer = document.createElement('canvas');
+    const layer = this._crossLayer;
+    if (layer.width < bw || layer.height < bh) {
+      layer.width = Math.max(layer.width, bw);
+      layer.height = Math.max(layer.height, bh);
+    }
+    const lctx = layer.getContext('2d');
+    lctx.putImageData(new ImageData(new Uint8ClampedArray(buf.buffer, 0, bw * bh * 4), bw, bh), 0, 0);
+    context.drawImage(layer, 0, 0, bw, bh, drawX + x0, drawY + y0, bw, bh);
+    buf.fill(0, 0, bw * bh); // keep the buffer clean for the next tile
   }
 
   /** Returns the RGBA pixels of a template bitmap (cached per bitmap, templates rarely change)
