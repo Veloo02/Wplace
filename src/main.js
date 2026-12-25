@@ -112,7 +112,7 @@ inject(() => {
       // If the blobID is a valid function...
       if (typeof callback === 'function') {
 
-        callback(blobData); // ...Retrieve the blob data from the blobID function
+        callback(blobData, event.data['bmTileId']); // ...Retrieve the blob data from the blobID function
       } else {
         // ...else the blobID is unexpected. We don't know what it is, but we know for sure it is not a blob. This means we ignore it.
 
@@ -125,6 +125,84 @@ inject(() => {
 
   // Spys on "spontaneous" fetch requests made by the client
   const originalFetch = window.fetch; // Saves a copy of the original fetch
+
+  // ---- Skip the GPU upload of unchanged tiles ----
+  // wplace reloads every visible pixel tile every 6 s (every 0.5 s while the map moves). Our tiles are
+  // 3000x3000 (3x for the template dots), so each reload makes maplibre upload 36 MB to the GPU even if
+  // nothing changed - that is the periodic lag. Each tile we deliver carries an id (x-steve-tile-id) that only
+  // changes when the rendered picture changes; on a reload with the same id the old texture is kept.
+  const bmTileIds = new Map(); // tile url (without query) -> id of the last tile delivered
+  const installTileUploadSkip = () => {
+    const map = window['bmmap'];
+    if (!map || !map['style'] || typeof map['getSource'] !== 'function') return;
+    let ids = [];
+    try {
+      const st = map['style'];
+      ids = Object.keys(st['tileManagers'] || st['sourceCaches'] || st['_sourceCaches'] || {});
+    } catch (_) { return; }
+    for (const id of ids) {
+      let src = null;
+      try { src = map['getSource'](id); } catch (_) {}
+      if (!src || src['type'] !== 'raster' || src['__bmUploadSkip']) continue;
+      const tileUrls = src['tiles'];
+      if (!Array.isArray(tileUrls) || !tileUrls.some(t => /\/tiles\/\{x\}\/\{y\}\.png/.test(String(t)))) continue;
+      const origLoadTile = src['loadTile'];
+      if (typeof origLoadTile !== 'function') continue;
+      src['__bmUploadSkip'] = true;
+      src['loadTile'] = async function(tile) {
+        const old = tile && tile['texture'];
+        let url = null;
+        try { url = tile['tileID']['canonical']['url'](this['tiles'], this['map']['getPixelRatio'](), this['scheme']); } catch (_) {}
+        const rm = this['map'] && this['map']['_requestManager'];
+        // First load (or anything unexpected): maplibre's own code
+        if (!old || !url || tile['__bmTileId'] == null || !rm || typeof rm['transformRequest'] !== 'function') {
+          const result = await origLoadTile.apply(this, arguments);
+          if (url && tile && tile['texture']) tile['__bmTileId'] = bmTileIds.get(url.split('?')[0]) ?? null;
+          return result;
+        }
+        // Reload of a tile that is already on screen: same as maplibre, but keep the texture if unchanged
+        const ac = new AbortController();
+        tile['abortController'] = ac;
+        try {
+          const req = (await rm['transformRequest'](url, 'Tile')) || { 'url': url };
+          const headers = new Headers(req['headers'] || {});
+          if (!headers.has('accept')) headers.set('accept', 'image/webp,*/*');
+          const init = { 'headers': headers, 'signal': ac.signal };
+          if (req['credentials']) init['credentials'] = req['credentials'];
+          const res = await window.fetch(new Request(req['url'] || url, init));
+          delete tile['abortController'];
+          if (tile['aborted']) { tile['state'] = 'unloaded'; return; }
+          if (!res.ok) { const err = new Error(`Tile ${res.status}`); err['status'] = res.status; throw err; }
+          const newId = res.headers.get('x-steve-tile-id');
+          if (newId != null && newId === String(tile['__bmTileId']) && tile['texture'] === old) {
+            tile['state'] = 'loaded';
+            return { 'unmodified': true }; // nothing changed: keep the texture, no upload
+          }
+          const img = await createImageBitmap(await res.blob());
+          if (tile['aborted']) { tile['state'] = 'unloaded'; try { img.close(); } catch (_) {} return; }
+          const painter = this['map']['painter'];
+          const context = painter['context'];
+          const gl = context['gl'];
+          tile['texture'] = painter['getTileTexture'](img.width);
+          if (tile['texture']) {
+            tile['texture']['update'](img, { 'useMipmap': true });
+          } else {
+            tile['texture'] = new old.constructor(context, img, gl.RGBA, { 'useMipmap': true });
+            tile['texture']['bind'](gl.LINEAR, gl.CLAMP_TO_EDGE, gl.LINEAR_MIPMAP_NEAREST);
+          }
+          tile['__bmTileId'] = newId;
+          tile['state'] = 'loaded';
+        } catch (e) {
+          delete tile['abortController'];
+          if (tile['aborted']) { tile['state'] = 'unloaded'; return; }
+          tile['__bmTileId'] = null; // next time load it the normal way
+          throw e;
+        }
+      };
+    }
+  };
+  // The map and its pixel layer appear some time after start (and are re-added after a style change)
+  setInterval(() => { try { installTileUploadSkip(); } catch (_) {} }, 2000);
 
   // Overrides fetch
   window.fetch = async function(...args) {
@@ -242,12 +320,20 @@ inject(() => {
         const blobUUID = crypto.randomUUID(); // Generates a random UUID
 
         // Store the blob while we wait for processing
-        fetchedBlobQueue.set(blobUUID, (blobProcessed) => {
+        fetchedBlobQueue.set(blobUUID, (blobProcessed, tileId) => {
           // The response that triggers when the blob is finished processing
+
+          // The tile id says "same picture as last time" (it only changes when the rendered tile changes).
+          // The map uses it to skip re-uploading an unchanged 3x tile to the GPU (see installTileUploadSkip).
+          const headers = new Headers(cloned.headers);
+          if (tileId != null) {
+            headers.set('x-steve-tile-id', String(tileId));
+            bmTileIds.set(endpointName.split('?')[0], String(tileId));
+          }
 
           // Creates a new response
           resolve(new Response(blobProcessed, {
-            headers: cloned.headers,
+            headers: headers,
             status: cloned.status,
             statusText: cloned.statusText
           }));
