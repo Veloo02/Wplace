@@ -9,6 +9,11 @@ import { escapeHTML, numberToEncoded, serverTPtoDisplayTP, debugLog, formatGerma
 import { notifyCanvasChange } from "./tileManager.js";
 import pixelTracker from "./pixelTracker.js";
 
+// Id per delivered tile Blob: the tile cache hands out the same Blob object for an unchanged tile,
+// so an unchanged tile keeps its id (used to skip re-uploading it to the GPU, see main.js)
+const tileBlobIds = new WeakMap();
+let tileBlobIdCounter = 0;
+
 export default class ApiManager {
 
   /** Constructor for ApiManager class
@@ -66,6 +71,17 @@ export default class ApiManager {
       switch (endpointText) {
 
         case 'me': // Request to retrieve user data
+
+          { // wplace also calls other endpoints ending in "/me" (e.g. "/store/catalog/me").
+            // Only the real "/me" user-data response may update the panel, otherwise
+            // username/droplets get overwritten with undefined/NaN.
+            const mePath = data['endpoint'].split('?')[0].replace(/\/+$/, '');
+            const meParent = mePath.split('/').slice(-2, -1)[0] || '';
+            if (meParent === 'catalog' || meParent === 'store') { return; }
+            const hasUserData = dataJSON && typeof dataJSON === 'object'
+              && ('name' in dataJSON || 'droplets' in dataJSON || 'pixelsPainted' in dataJSON);
+            if (!hasUserData && !(dataJSON?.['status'] && dataJSON['status'].toString()[0] != '2')) { return; }
+          }
 
           // If the game can not retrieve the userdata...
           if (dataJSON['status'] && dataJSON['status']?.toString()[0] != '2') {
@@ -216,11 +232,19 @@ export default class ApiManager {
           this.templateManager.rememberRealTile(tileCoordsTile, blobData);
           const templateBlob = await this.templateManager.drawTemplateOnTile(blobData, tileCoordsTile);
 
+          // Same Blob object (cache hit) = same picture = same id: lets the map skip the GPU upload
+          let tileId = tileBlobIds.get(templateBlob);
+          if (tileId == null && templateBlob && typeof templateBlob === 'object') {
+            tileId = ++tileBlobIdCounter;
+            tileBlobIds.set(templateBlob, tileId);
+          }
+
           window.postMessage({
             source: 'blue-marble',
             blobID: blobUUID,
             blobData: templateBlob,
-            blink: data['blink']
+            blink: data['blink'],
+            'bmTileId': tileId ?? null
           });
           break;
 
